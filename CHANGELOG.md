@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [0.2.5] - 2026-12-12
+
+### Changed
+
+- **DSH 0.3.0-rc.1 compatibility**: audited `approval/request`, `user-questions/request`, `agent/status|error|disposed`, `sessionTitle.get`, `configForms`, `settings.section`, `typertGateway.hasLiveClient` and the web-server route contract against `dsh-v0.3.0-rc.1`.
+- **Route admission**: DSH 0.3.0 removed `connection.requestRejection`; the plugin's `/desktop-notify/*` routes now declare `auth: 'required'` and let the Host admit the request, while 0.2.x keeps the legacy connection guard when that method exists.
+- **Host range**: `engines.dsh` is now `>=0.2.0-rc.2 <0.4.0-0`; 0.3.0-rc.1 ships cordis 4.2.0 / schemastery 3.20.0, both covered by the existing peer ranges.
+- **Additive upstream changes**: `displayReason` on approvals and `wait` / `intent` on user questions need no copy or protocol change; `allowed-once` / `rejected` outcomes are unchanged.
+- Notifications, sounds, presence, diagnostics and platform behavior are unchanged.
+
 ## [0.2.4] - 2026-11-25
 
 ### Removed

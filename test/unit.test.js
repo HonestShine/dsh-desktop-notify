@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import { normalizeConfig } from '../lib/normalize.js'
+import { requestRejection } from '../lib/routes.js'
 import { DedupeWindow, questionDedupeKey, recentlyErrored } from '../lib/dedupe.js'
 import { Diagnostics } from '../lib/diagnostics.js'
 import { Presence } from '../lib/presence.js'
@@ -560,3 +561,26 @@ test('SoundPlayer stopAll is safe with nothing playing', () => {
   assert.equal(player.stopAll(), 0)
 })
 
+test('requestRejection keeps the 0.2.x connection guard', () => {
+  const rejected = requestRejection({ connection: { requestRejection: () => 403 } }, {})
+  assert.equal(rejected, 403)
+  const allowed = requestRejection({ connection: { requestRejection: () => undefined } }, {})
+  assert.equal(allowed, undefined)
+})
+
+test('requestRejection defers to webserver auth when the guard is gone', () => {
+  // DSH 0.3.0 route admission: no requestRejection; the route declares required.
+  assert.equal(requestRejection({ connection: { admit: () => ({ ok: true }) } }, {}), undefined)
+  assert.equal(requestRejection({}, {}), undefined)
+})
+
+test('requestRejection fails closed when the guard throws', () => {
+  const throwing = {
+    connection: {
+      requestRejection() {
+        throw new Error('boom')
+      },
+    },
+  }
+  assert.equal(requestRejection(throwing, {}), 403)
+})

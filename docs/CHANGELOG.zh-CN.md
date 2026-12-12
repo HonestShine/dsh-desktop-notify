@@ -7,6 +7,16 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.5] - 2026-12-12
+
+### 变更
+
+- **适配 DSH 0.3.0-rc.1**：按 `dsh-v0.3.0-rc.1` 逐项核对 `approval/request`、`user-questions/request`、`agent/status|error|disposed`、`sessionTitle.get`、`configForms`、`settings.section`、`typertGateway.hasLiveClient` 与 web-server 路由契约。
+- **路由鉴权**：DSH 0.3.0 移除了 `connection.requestRejection`；插件的 `/desktop-notify/*` 路由改为声明 `auth: 'required'` 交由宿主准入，0.2.x 在旧方法存在时继续使用旧校验。
+- **宿主范围**：`engines.dsh` 更新为 `>=0.2.0-rc.2 <0.4.0-0`；0.3.0-rc.1 携带 cordis 4.2.0 / schemastery 3.20.0，现有 peer 范围均已覆盖。
+- **上游增量变化**：审批新增 `displayReason`，提问新增 `wait` / `intent`，均无需修改文案或协议；`allowed-once` / `rejected` 结果词表不变。
+- 通知、音效、presence、诊断与平台行为保持不变。
+
 ## [0.2.4] - 2026-11-25
 
 ### 移除
