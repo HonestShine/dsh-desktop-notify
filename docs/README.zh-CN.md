@@ -10,7 +10,7 @@ DeepSeek Harness 桌面端的原生通知插件：在系统通知里直接处理
 
 ## 功能
 
-- **桌面端原生通知**：Windows（WinRT toast + `dshnotify:` 协议回传）与 macOS（terminal-notifier）；DSH Web 端不在支持范围内。
+- **桌面端原生通知**：Windows（WinRT toast + `dshnotify:` 协议回传）与 macOS（terminal-notifier，支持点击激活宿主 `.app`）；DSH Web 端不在支持范围内。
 - **通知内按钮**：权限确认通知附带「拒绝」「允许一次」，点击后直接把结果交回 Host 的 `approval/request` waterfall。
 - **前台回退**：默认只在窗口不在前台时接管；窗口在前台、用户切回前台或通知超时后，自动退回 DSH 原生审批面板。
 - **其他提醒**：提问、任务完成、会话错误；均可单独开关，并可限制为仅后台提醒。任务完成文案会区分真实结束原因（completed / blocked / max-tokens / aborted / interrupted / error），并附带最后一条回复的短摘要与用时。
@@ -35,12 +35,13 @@ DeepSeek Harness 桌面端仅提供 Windows 与 macOS 安装包，本插件只�
 | 通知显示 | WinRT Toast（PowerShell） | terminal-notifier |
 | 通知内按钮 | 支持（`dshnotify:` 协议 + VBS） | 支持 |
 | 点击回传 | VBS 写入 rendezvous JSON | stdout |
+| 点击激活 | 协议回调聚焦 DSH | `-activate`，使用自动检测或覆盖的 bundle id |
 | 系统提示音 | toast `<audio ms-winsoundevent:...>` | 系统声音名（Bottle 等） |
 | 自定义音频 | **仅 .wav**（SoundPlayer） | `afplay` 支持的格式 |
 | 通知身份 | `DeepSeek Harness`（自动复用安装包快捷方式）+ 应用图标 | terminal-notifier（系统限制） |
 | 交互提示音 | 支持（`SoundPlayer` 播放内置/自定义 .wav） | `afplay` |
 
-> macOS 上通知会显示为 **terminal-notifier**，不是 DeepSeek Harness。这是 node-notifier/terminal-notifier 3 的已知限制（无法设置 sender/图标）。按钮、声音与点击回传均正常。若需要完全品牌化，可自行构建 terminal-notifier（`make icon ICON=... APP_NAME=...`），并在设置页「高级 → macOS 定制 notifier 路径」中填写。
+> macOS 上通知会显示为 **terminal-notifier**，不是 DeepSeek Harness。这是 node-notifier/terminal-notifier 3 的已知限制（无法设置 sender/图标）。按钮、声音与点击回传均正常。能解析到宿主 bundle id 时，点击通知会激活 DSH；设置页会显示检测到的 id，并允许覆盖。若需要完全品牌化，可自行构建 terminal-notifier（`make icon ICON=... APP_NAME=...`），并在设置页「高级 → macOS 定制 notifier 路径」中填写。
 
 ## DSH 兼容性
 
@@ -192,6 +193,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 | `windows.appId` | `""` | 可选：手工指定 Windows AppUserModelID；留空自动读取已注册的 `DeepSeek Harness.lnk` |
 | `windows.duration` | `long` | Windows toast 展示时长（`short` / `long`）；Windows 对带按钮的 toast 可能忽略该值 |
 | `macos.customNotifierPath` | `""` | 可选定制 terminal-notifier |
+| `macos.activateBundleId` | `""` | 传给 `terminal-notifier -activate` 的 bundle id；留空自动检测宿主 `.app` |
 | `presence.staleSeconds` | `120` | 客户端在场状态过期时间 |
 | `presence.idleSeconds` | `180` | 前台但无输入超过该秒数按离开处理；0 关闭 |
 
@@ -211,11 +213,12 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 - 首次通知会请求系统权限；在 **系统设置 → 通知 → terminal-notifier** 中允许。
 - 通知身份是 terminal-notifier（见上）。
+- 点击激活使用从宿主 `.app` 的 `Contents/Info.plist` 读取的 bundle id；仅当自动检测不正确时才需要设置 `macos.activateBundleId`。
 - 自定义 notifier 路径必须是可执行的 terminal-notifier。
 
 ## 架构
 
-- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/notifier.js`（node-notifier / terminal-notifier），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音只在对应提醒未被事件开关或前台规则抑制时播放。
+- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/notifier.js`（node-notifier / terminal-notifier）与 `lib/macos.js`（bundle id 检测），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音只在对应提醒未被事件开关或前台规则抑制时播放。
 - **Client 插件**（`client.js`）：始终上报窗口焦点、空闲时间与 locale；在 `settings.section` 注册配置页，通过 `ctx.configForms.get('desktop-notify')` 读写 Host 配置，通过同源 `/desktop-notify/*` 路由做测试、试听、状态查询、诊断与 Windows 协议修复；0.2.2+ 注册原生 `settings.section.icon`，0.2.0/0.2.1 用 DOM 补丁（`data-shortcut-modal="settings"` + 标签 `<span>`），失败时保留外壳默认齿轮。
 - **HTTP 路由**：`/desktop-notify/status|health|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`，全部经过 `ctx.connection.requestRejection(req)` 鉴权，JSON body 上限 16 KiB。
 - **Windows 行动作**：`assets/winrt-toast.ps1` 显示 toast；`<action activationType="protocol" arguments="dshnotify:?token=...&decision=...">` 点击后由 `assets/activate.vbs` 写 rendezvous 文件；Host 只在存在待处理按钮时每 300ms 轮询并解析，按 token 解析为审批结果。超时后 400ms 内到达的点击仍会被接收。

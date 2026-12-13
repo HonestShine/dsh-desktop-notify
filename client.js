@@ -27,6 +27,12 @@ window.__ModuleLoader__.load({
       presenceUnknown: '未上报',
       windowsIdentity: 'Windows 通知身份',
       macosIdentity: 'macOS 通知身份',
+      macosActivation: '点击激活',
+      macosActivationDesc: '自动读取安装包的 bundle id；留空自动检测，也可手动覆盖。',
+      macosActivationPlaceholder: '自动检测',
+      macosActivationUnavailable: '未检测到 bundle id',
+      macosActivationSourceConfig: '配置',
+      macosActivationSourceDetected: '自动检测',
       sendTest: '发送测试通知',
       refresh: '刷新状态',
       testSent: '测试通知已发送，请在系统通知中点击按钮。',
@@ -122,6 +128,12 @@ window.__ModuleLoader__.load({
       presenceUnknown: 'not reported',
       windowsIdentity: 'Windows notification identity',
       macosIdentity: 'macOS notification identity',
+      macosActivation: 'Click activation',
+      macosActivationDesc: 'Reads the bundle id from the app bundle automatically; leave empty to auto-detect, or override it.',
+      macosActivationPlaceholder: 'Auto-detect',
+      macosActivationUnavailable: 'No bundle id detected',
+      macosActivationSourceConfig: 'configured',
+      macosActivationSourceDetected: 'detected',
       sendTest: 'Send test notification',
       refresh: 'Refresh status',
       testSent: 'Test notification sent. Click a button in the system notification.',
@@ -556,6 +568,7 @@ window.__ModuleLoader__.load({
       const [attentionFileDraft, setAttentionFileDraft] = React.useState(attention.file ?? '')
       const [appIdDraft, setAppIdDraft] = React.useState(windows.appId ?? '')
       const [macosPathDraft, setMacosPathDraft] = React.useState(macos.customNotifierPath ?? '')
+      const [macosActivateDraft, setMacosActivateDraft] = React.useState(macos.activateBundleId ?? '')
       const [idleDraft, setIdleDraft] = React.useState(String(presence.idleSeconds ?? 180))
       const pollRef = React.useRef(null)
 
@@ -581,6 +594,9 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         setMacosPathDraft(macos.customNotifierPath ?? '')
       }, [macos.customNotifierPath])
+      React.useEffect(() => {
+        setMacosActivateDraft(macos.activateBundleId ?? '')
+      }, [macos.activateBundleId])
       React.useEffect(() => {
         setIdleDraft(String(presence.idleSeconds ?? 180))
       }, [presence.idleSeconds])
@@ -744,7 +760,13 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'dtn-row', key: 'macos' }, [
                 h('div', { key: 'label' }, [
                   h('div', { className: 'dtn-row-title', key: 't' }, t('macosIdentity')),
-                  h('div', { className: 'dtn-row-desc', key: 'd' }, t('macosCaveat')),
+                  h('div', { className: 'dtn-row-desc', key: 'd' }, [
+                    t('macosCaveat'),
+                    ' · ',
+                    status?.macos?.activateBundleId
+                      ? `${t('macosActivation')}: ${status.macos.activateBundleId} (${status.macos.activateSource === 'config' ? t('macosActivationSourceConfig') : status.macos.activateSource === 'detected' ? t('macosActivationSourceDetected') : t('macosActivationUnavailable')})`
+                      : t('macosActivationUnavailable'),
+                  ]),
                 ]),
                 h('div', { className: 'dtn-controls', key: 'controls' }, h('button', {
                   type: 'button', className: 'dtn-btn', key: 'open',
@@ -991,6 +1013,23 @@ window.__ModuleLoader__.load({
                 h('button', {
                   type: 'button', className: 'dtn-btn', disabled: !writable || !enabled,
                   onClick: () => { void write(['macos', 'customNotifierPath'], macosPathDraft.trim()) },
+                }, t('systemNameApply')),
+              ]))
+            : null,
+          advanced
+            ? row(t('macosActivation'), t('macosActivationDesc'), h('div', { className: 'dtn-controls' }, [
+                h('input', {
+                  type: 'text',
+                  className: 'dtn-input',
+                  style: { width: '260px' },
+                  value: macosActivateDraft,
+                  placeholder: t('macosActivationPlaceholder'),
+                  disabled: !writable || !enabled,
+                  onChange: (event) => setMacosActivateDraft(event.target.value),
+                }),
+                h('button', {
+                  type: 'button', className: 'dtn-btn', disabled: !writable || !enabled,
+                  onClick: () => { void write(['macos', 'activateBundleId'], macosActivateDraft.trim()) },
                 }, t('systemNameApply')),
               ]))
             : null,

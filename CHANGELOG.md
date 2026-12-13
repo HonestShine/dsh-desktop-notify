@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [0.3.0] - 2026-12-13
+
+Stable release: macOS click activation and platform-specific health checks.
+
+### Added
+
+- **macOS click activation**: resolve the hosting `.app` bundle id from `Contents/Info.plist` (or `macos.activateBundleId`) and pass it to `terminal-notifier -activate`, so clicking a notification brings DSH forward. The status route, health verdict and settings page show the detected source and whether activation is available.
+- **macOS transport health**: `GET /desktop-notify/health` now distinguishes helper missing, transport failure, delivery failure, activation unavailable and delivery unverified instead of treating every non-Windows path as native.
+
+### Fixed
+
+- **Invalid macOS notifier path**: a configured custom notifier that does not exist is reported as `macos_helper_missing` with a stable reason, and the settings page marks the path invalid instead of failing silently.
+
 ## [0.3.0-rc.2] - 2026-12-13
 
 Preview packaging: the package version now matches the `v0.3.0-rc.2` preview tag.

@@ -161,8 +161,11 @@ export default class DesktopNotifyService extends Service {
         canRepairProtocol: process.platform === 'win32',
       },
       macos: {
-        identity: 'terminal-notifier',
+        identity: notifier.macos?.identity ?? 'terminal-notifier',
+        activateBundleId: notifier.macos?.activateBundleId ?? '',
+        activateSource: notifier.macos?.activateSource ?? 'unavailable',
         customPath: this.config.macos.customNotifierPath,
+        customPathValid: notifier.macos?.customPathValid === true,
       },
       pendingApproval: this.pendingApproval !== undefined,
       lastOutcome: this.lastOutcome,

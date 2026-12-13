@@ -10,6 +10,7 @@ import { DedupeWindow, questionDedupeKey, recentlyErrored } from '../lib/dedupe.
 import { Diagnostics } from '../lib/diagnostics.js'
 import { evaluateHealth } from '../lib/health.js'
 import { isPlausibleHostAumid, pickIdentity, sameAppTarget } from '../lib/identity.js'
+import { appBundleFromExecPath, normalizeBundleId, resolveMacBundleId } from '../lib/macos.js'
 import { Presence } from '../lib/presence.js'
 import { isRootSession } from '../lib/session.js'
 import {
@@ -238,10 +239,46 @@ test('platform option builders carry actions, sound, and identity', () => {
   assert.equal(mac.sound, false)
   assert.equal(mac.timeout, 30)
   assert.deepEqual(mac.actions, ['Reject', 'Allow once'])
+  assert.equal(mac.activate, undefined)
+
+  const activated = buildMacOptions({ ...base, activate: 'com.deepseek.dsh' })
+  assert.equal(activated.activate, 'com.deepseek.dsh')
 
   const windowsSystem = buildWindowsOptions({ ...base, soundMode: 'system' })
   assert.equal(windowsSystem.sound, 'Notification.Default')
   assert.equal(windowsSystem.silent, undefined)
+})
+
+test('macOS helpers normalize bundle ids and locate the app bundle', async () => {
+  const app = String.raw`C:\Apps\DeepSeek Harness.app`
+  assert.equal(appBundleFromExecPath(path.join(app, 'Contents', 'MacOS', 'DeepSeek Harness')), app)
+  assert.equal(appBundleFromExecPath(String.raw`C:\Apps\DeepSeek Harness\DeepSeek Harness.exe`), null)
+  assert.equal(normalizeBundleId('  com.deepseek.dsh  '), 'com.deepseek.dsh')
+  assert.equal(normalizeBundleId('bad id'), '')
+
+  const configured = await resolveMacBundleId({
+    configured: ' com.deepseek.dsh ',
+    execPath: app,
+    readBundleId: async () => 'detected.id',
+  })
+  assert.deepEqual(configured, { id: 'com.deepseek.dsh', source: 'config' })
+
+  const detected = await resolveMacBundleId({
+    configured: '',
+    execPath: path.join(app, 'Contents', 'MacOS', 'DeepSeek Harness'),
+    readBundleId: async (plistPath) => {
+      assert.match(plistPath, /Info\.plist$/u)
+      return 'com.deepseek.dsh'
+    },
+  })
+  assert.deepEqual(detected, { id: 'com.deepseek.dsh', source: 'detected' })
+
+  const unavailable = await resolveMacBundleId({
+    configured: '',
+    execPath: String.raw`C:\Apps\DeepSeek Harness\DeepSeek Harness.exe`,
+    readBundleId: async () => 'com.deepseek.dsh',
+  })
+  assert.deepEqual(unavailable, { id: '', source: 'unavailable' })
 })
 
 test('toastSoundOptions honors platform sound rules', () => {
@@ -293,6 +330,7 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
   assert.equal(defaults.attention.file, '')
   assert.equal(defaults.presence.staleSeconds, 120)
   assert.equal(defaults.presence.idleSeconds, 180)
+  assert.equal(defaults.macos.activateBundleId, '')
 
   const clamped = normalizeConfig({
     enabled: false,
@@ -300,6 +338,7 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
     sound: { mode: 'nope' },
     attention: { enabled: false, mode: 'nope', file: 7 },
     presence: { staleSeconds: 5, idleSeconds: -3 },
+    macos: { activateBundleId: '  com.deepseek.dsh  ' },
   })
   assert.equal(clamped.enabled, false)
   assert.equal(clamped.approval.timeoutSeconds, 300)
@@ -310,6 +349,7 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
   assert.equal(clamped.attention.file, '')
   assert.equal(clamped.presence.staleSeconds, 30)
   assert.equal(clamped.presence.idleSeconds, 0)
+  assert.equal(clamped.macos.activateBundleId, 'com.deepseek.dsh')
 })
 
 test('Presence aggregates clients and expires stale reports', async () => {
@@ -610,13 +650,36 @@ test('health verdict is ok for a validated identity and clean delivery', () => {
   assert.equal(verdict.code, 'ok')
 })
 
-test('health verdict treats a loaded native transport as healthy off Windows', () => {
-  const verdict = evaluateHealth({
+test('health verdict covers macOS activation and delivery evidence', () => {
+  const base = {
+    available: true,
     platform: 'darwin',
-    capabilities: { available: true, platform: 'darwin' },
-  })
-  assert.equal(verdict.level, 'ok')
-  assert.equal(verdict.code, 'platform_native')
+    macos: {
+      customPath: '',
+      customPathValid: true,
+      activateBundleId: 'com.deepseek.dsh',
+      activateSource: 'detected',
+    },
+  }
+  assert.equal(evaluateHealth({ platform: 'darwin', capabilities: base }).code, 'delivery_unverified')
+  assert.equal(evaluateHealth({ platform: 'darwin', capabilities: base, lastDelivery: { ok: true } }).code, 'ok')
+  assert.equal(evaluateHealth({
+    platform: 'darwin',
+    capabilities: { ...base, available: false },
+  }).code, 'transport_unavailable')
+  assert.equal(evaluateHealth({
+    platform: 'darwin',
+    capabilities: { ...base, macos: { ...base.macos, customPath: '/missing', customPathValid: false } },
+  }).code, 'macos_helper_missing')
+  assert.equal(evaluateHealth({
+    platform: 'darwin',
+    capabilities: { ...base, macos: { ...base.macos, activateBundleId: '' } },
+  }).code, 'activation_unavailable')
+  assert.equal(evaluateHealth({
+    platform: 'darwin',
+    capabilities: base,
+    lastDelivery: { ok: false, error: 'boom' },
+  }).code, 'delivery_failed')
 })
 
 test('identity accepts only a plausible shortcut for this executable', () => {

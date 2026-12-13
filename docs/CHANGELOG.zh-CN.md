@@ -7,6 +7,19 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-13
+
+稳定版：macOS 点击激活与平台专属健康检查。
+
+### 新增
+
+- **macOS 点击激活**：从宿主 `.app` 的 `Contents/Info.plist`（或 `macos.activateBundleId`）解析 bundle id，并传给 `terminal-notifier -activate`，点击通知即可把 DSH 带到前台。状态接口、健康检查与设置页会显示来源以及激活是否可用。
+- **macOS 传输健康检查**：`GET /desktop-notify/health` 现在区分 helper 缺失、传输失败、投递失败、激活不可用与投递未验证，不再把所有非 Windows 平台都当作原生可用。
+
+### 修复
+
+- **无效 macOS notifier 路径**：配置的定制 notifier 不存在时返回稳定的 `macos_helper_missing` 原因，设置页标记路径无效，而不是静默失败。
+
 ## [0.3.0-rc.2] - 2026-12-13
 
 预览打包：包版本号与 `v0.3.0-rc.2` 预览标签保持一致。

@@ -10,7 +10,7 @@ Native desktop notifications for DeepSeek Harness: permission requests can be an
 
 ## Features
 
-- **Native desktop notifications**: Windows (WinRT toast + `dshnotify:` protocol callback) and macOS (terminal-notifier). The DSH web UI is not a target.
+- **Native desktop notifications**: Windows (WinRT toast + `dshnotify:` protocol callback) and macOS (terminal-notifier, with click activation of the hosting `.app`). The DSH web UI is not a target.
 - **Inline notification buttons**: permission notifications carry Reject and Allow once; clicking returns the decision to the Host's `approval/request` waterfall.
 - **Foreground fallback**: by default the plugin takes over only while the window is not focused; when the window is focused, the user returns, or the notification times out, the request falls back to DSH's native approval panel.
 - **Other reminders**: questions, turn completion and session errors; each switchable and optionally limited to the background. The completion copy names the real end reason (completed / blocked / max-tokens / aborted / interrupted / error) and includes a short summary of the last reply plus the turn duration.
@@ -35,12 +35,13 @@ The DeepSeek Harness desktop app ships Windows and macOS installers; this plugin
 | Notification display | WinRT toast (PowerShell) | terminal-notifier |
 | Inline buttons | Yes (`dshnotify:` protocol + VBS) | Yes |
 | Click callback | VBS writes a rendezvous JSON | stdout |
+| Click activation | Protocol callback focuses DSH | `-activate` with an auto-detected/overridden bundle id |
 | System sound | toast `<audio ms-winsoundevent:...>` | system sound names (Bottle, etc.) |
 | Custom audio | **WAV only** (`SoundPlayer`) | formats supported by `afplay` |
 | Notification identity | `DeepSeek Harness` (reuses the installer shortcut) + app icon | terminal-notifier (platform limitation) |
 | Interaction cue | Yes (`SoundPlayer` plays a built-in/custom WAV) | `afplay` |
 
-> On macOS notifications appear as **terminal-notifier**, not DeepSeek Harness. This is a known limitation of node-notifier/terminal-notifier 3 (sender/icon cannot be set). Buttons, sounds and click callbacks still work. For full branding you can build your own terminal-notifier (`make icon ICON=... APP_NAME=...`) and set it under Settings → Advanced → macOS custom notifier path.
+> On macOS notifications appear as **terminal-notifier**, not DeepSeek Harness. This is a known limitation of node-notifier/terminal-notifier 3 (sender/icon cannot be set). Buttons, sounds and click callbacks still work. Clicking a notification activates DSH when the hosting bundle id can be resolved; the settings page shows the detected id and lets you override it. For full branding you can build your own terminal-notifier (`make icon ICON=... APP_NAME=...`) and set it under Settings → Advanced → macOS custom notifier path.
 
 ## DSH compatibility
 
@@ -193,6 +194,7 @@ The configuration lives in the profile's `cordis.patch.yml` (written by the sett
 | `windows.appId` | `""` | Optional manual Windows AppUserModelID; empty auto-reads the registered `DeepSeek Harness.lnk` |
 | `windows.duration` | `long` | Windows toast display time (`short` / `long`); Windows may ignore it for toasts with buttons |
 | `macos.customNotifierPath` | `""` | Optional custom terminal-notifier |
+| `macos.activateBundleId` | `""` | Bundle id passed to `terminal-notifier -activate`; empty auto-detects the hosting `.app` |
 | `presence.staleSeconds` | `120` | Presence report expiry |
 | `presence.idleSeconds` | `180` | Treat a focused window without input as away after this many seconds; 0 disables |
 
@@ -212,11 +214,12 @@ The configuration lives in the profile's `cordis.patch.yml` (written by the sett
 
 - The first notification asks for system permission; allow it under **System Settings → Notifications → terminal-notifier**.
 - The notification identity is terminal-notifier (see above).
+- Click activation uses the bundle id read from the hosting `.app` (`Contents/Info.plist`); set `macos.activateBundleId` only when auto-detection is wrong.
 - A custom notifier path must point to an executable terminal-notifier.
 
 ## Architecture
 
-- **Host plugin** (`index.js`): registers the Cordis Service `desktopNotify`; listens for `approval/request` (`prepend + global`), `user-questions/request`, `tool/ptc-dispatch-start|dispatch`, `agent/status`, `agent/error`, `agent/disposed` and the read-only `session/event` stream (turn-end reason + reply text, with a bounded per-session cache); Windows uses `lib/winrt.js` (WinRT toast + protocol callback + `assets/resolve-aumid.ps1` for the notification identity), macOS uses `lib/notifier.js` (terminal-notifier via node-notifier); `lib/sound.js` plays the notification sound and the interaction cue (two independent `SoundPlayer` instances); `lib/presence.js` tracks multi-window focus. The interaction cue plays only when the corresponding reminder is not suppressed by the event switch or foreground rule.
+- **Host plugin** (`index.js`): registers the Cordis Service `desktopNotify`; listens for `approval/request` (`prepend + global`), `user-questions/request`, `tool/ptc-dispatch-start|dispatch`, `agent/status`, `agent/error`, `agent/disposed` and the read-only `session/event` stream (turn-end reason + reply text, with a bounded per-session cache); Windows uses `lib/winrt.js` (WinRT toast + protocol callback + `assets/resolve-aumid.ps1` for the notification identity), macOS uses `lib/notifier.js` (terminal-notifier via node-notifier) and `lib/macos.js` (bundle-id detection); `lib/sound.js` plays the notification sound and the interaction cue (two independent `SoundPlayer` instances); `lib/presence.js` tracks multi-window focus. The interaction cue plays only when the corresponding reminder is not suppressed by the event switch or foreground rule.
 - **Client plugin** (`client.js`): always reports window focus, idle time and locale; registers the settings page under `settings.section`, reads and writes Host configuration through `ctx.configForms.get('desktop-notify')`, and uses same-origin `/desktop-notify/*` routes for testing, preview, status, diagnostics and Windows protocol repair. 0.2.2+ registers the native `settings.section.icon`; 0.2.0/0.2.1 use a DOM patch (`data-shortcut-modal="settings"` + a label `<span>`) and keep the shell's default gear if it fails.
 - **HTTP routes**: `/desktop-notify/status|health|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`, all gated by `ctx.connection.requestRejection(req)`, JSON body limited to 16 KiB.
 - **Windows action flow**: `assets/winrt-toast.ps1` shows the toast; clicking `<action activationType="protocol" arguments="dshnotify:?token=...&decision=...">` makes `assets/activate.vbs` write a rendezvous file; the Host polls every 300 ms **only while a button-bearing toast is pending** and resolves the approval by token. A click that lands within 400 ms after the timeout is still accepted.
