@@ -7,7 +7,9 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [0.3.0] - 2026-12-13
+## [0.3.0-rc.2] - 2026-12-13
+
+预览打包：包版本号与 `v0.3.0-rc.2` 预览标签保持一致。
 
 ### 新增
 

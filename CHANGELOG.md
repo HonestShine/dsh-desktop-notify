@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
-## [0.3.0] - 2026-12-13
+## [0.3.0-rc.2] - 2026-12-13
+
+Preview packaging: the package version now matches the `v0.3.0-rc.2` preview tag.
 
 ### Added
 
