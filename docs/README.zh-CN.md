@@ -23,6 +23,7 @@ DeepSeek Harness 桌面端的原生通知插件：在系统通知里直接处理
 - **Windows 通知身份**：按顺序尝试候选——`windows.appId`（支持分号分隔多个）、环境变量 `DSH_NOTIFY_AUMIDS`、安装包注册的 `DeepSeek Harness.lnk` 的 AppUserModelID、最后是内置兜底值。每个候选都会用 WinRT notifier 的 `Setting` 校验是否真的被 Windows 注册，因此通知头能显示真实应用名与图标；最终采用的身份、来源与校验状态会出现在状态接口与设置页。
 - **程序化提问提醒**：`run_code` 内调用的 `ask_user_question` 不会触发 `user-questions/request`，因此额外监听工具分发事件；两条路径共享「会话 + 问题摘要」的 5 秒去重键，同一提问不会提醒两次，并发会话也不会互相吞掉。
 - **诊断面**：40 条有界决策环记录「为什么没弹」；`GET /desktop-notify/debug` 返回决策、turn 缓存与在播音效数；`POST /desktop-notify/silence` 立即停止在播音效。
+- **健康检查**：`GET /desktop-notify/health` 返回当前通知链路的稳定结论（`ok` / `warn` / `error`），包括身份是否通过 Windows 校验、`dshnotify:` 协议是否注册，以及可执行的修复动作。
 - **Windows 协议修复**：设置页可重新注册 `dshnotify:` 协议，并在确认后打开系统通知设置。
 
 ## 平台支持
@@ -214,9 +215,9 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ## 架构
 
-- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/notifier.js`（node-notifier / terminal-notifier），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音在 `approval/request` 与 `user-questions/request` 到达时播放，不检查焦点。
+- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/notifier.js`（node-notifier / terminal-notifier），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音只在对应提醒未被事件开关或前台规则抑制时播放。
 - **Client 插件**（`client.js`）：始终上报窗口焦点、空闲时间与 locale；在 `settings.section` 注册配置页，通过 `ctx.configForms.get('desktop-notify')` 读写 Host 配置，通过同源 `/desktop-notify/*` 路由做测试、试听、状态查询、诊断与 Windows 协议修复；0.2.2+ 注册原生 `settings.section.icon`，0.2.0/0.2.1 用 DOM 补丁（`data-shortcut-modal="settings"` + 标签 `<span>`），失败时保留外壳默认齿轮。
-- **HTTP 路由**：`/desktop-notify/status|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`，全部经过 `ctx.connection.requestRejection(req)` 鉴权，JSON body 上限 16 KiB。
+- **HTTP 路由**：`/desktop-notify/status|health|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`，全部经过 `ctx.connection.requestRejection(req)` 鉴权，JSON body 上限 16 KiB。
 - **Windows 行动作**：`assets/winrt-toast.ps1` 显示 toast；`<action activationType="protocol" arguments="dshnotify:?token=...&decision=...">` 点击后由 `assets/activate.vbs` 写 rendezvous 文件；Host 只在存在待处理按钮时每 300ms 轮询并解析，按 token 解析为审批结果。超时后 400ms 内到达的点击仍会被接收。
 - **审批协同**：只有存在活跃 Client 时才把未决审批委托回原生面板；无 Client 时依赖通知按钮完成，硬上限 2 分钟后以 `unavailable` 关闭。
 - **无 DSH 核心改动**：不修改 `app.asar`、Electron main/preload，不新增 IPC。

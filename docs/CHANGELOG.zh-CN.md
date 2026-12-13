@@ -7,6 +7,21 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-13
+
+### 新增
+
+- **健康检查**：`GET /desktop-notify/health` 返回稳定的 `ok` / `warn` / `error` 结论，指出失败阶段，并给出可执行的测试、修复或导出动作。
+- **保守的 Windows 身份选择**：只有 AUMID 看起来属于 DSH、且快捷方式目标与当前可执行文件一致时，才接受该快捷方式候选，避免其他 Electron 应用的身份覆盖通知头。
+
+### 修复
+
+- **审批焦点竞态**：开启 `approval.onlyWhenHidden` 时，若焦点变化在 toast 句柄创建前胜出，句柄创建后会立即关闭 toast，不再留下可点击的旧通知。
+- **前台审批接管**：关闭 `approval.onlyWhenHidden` 时，前台窗口不再立刻唤醒 presence waiter 并在 toast 出现前将其撤回。
+- **异常回退**：审批接管内部抛错时会先关闭未决 toast，再回退到 DSH 原生审批面板，而不是返回无决定。
+- **点击/关闭竞态**：WinRT 传输在显示 toast 前注册 pending；显示期间到达的关闭请求会移除该 toast，而不是留下可点击通知。
+- **提示音顺序**：审批与提问的提示音只在事件开关和前台抑制检查通过后播放；错误标记提前记录，避免延迟的 idle 事件产生错误的完成通知。
+
 ## [0.2.5] - 2026-12-12
 
 ### 变更

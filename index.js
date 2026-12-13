@@ -4,6 +4,7 @@ import { Service } from '@deepseek-ai/cordis'
 import { Config as ConfigSchema, normalizeConfig } from './lib/config.js'
 import { DedupeWindow, questionDedupeKey, recentlyErrored } from './lib/dedupe.js'
 import { Diagnostics } from './lib/diagnostics.js'
+import { evaluateHealth } from './lib/health.js'
 import { formatApproval, formatError, formatPtcQuestion, formatQuestion, formatTurnEnd, labelsFor, parseToolArguments, resolveLocale } from './lib/messages.js'
 import { Notifier, sanitizeActions } from './lib/notifier.js'
 import { Presence } from './lib/presence.js'
@@ -168,6 +169,33 @@ export default class DesktopNotifyService extends Service {
     }
   }
 
+  /** @returns {Promise<object>} One compact notification-health verdict plus raw capabilities. */
+  async health() {
+    try {
+      const capabilities = await this.notifier.capabilities()
+      const lastDelivery = this.lastOutcome === undefined
+        ? null
+        : { ok: this.lastOutcome.reason !== 'error' }
+      const verdict = evaluateHealth({
+        enabled: this.config.enabled,
+        platform: process.platform,
+        capabilities,
+        lastDelivery,
+      })
+      return { ...verdict, capabilities, checkedAt: new Date().toISOString() }
+    } catch (error) {
+      return {
+        level: 'warn',
+        code: 'unknown',
+        title: '通知健康检查未完成',
+        hint: `读取通知能力失败：${messageOf(error)}`,
+        actions: ['export'],
+        capabilities: null,
+        checkedAt: new Date().toISOString(),
+      }
+    }
+  }
+
   /**
    * Re-register the Windows action protocol.
    * @returns {Promise<{ ok: boolean, error?: string }>}
@@ -316,8 +344,8 @@ export default class DesktopNotifyService extends Service {
         this.diagnostics.note(`suppressed question: duplicate ${key}`)
         return next()
       }
-      const cued = this.#cueAttention()
       if (this.#shouldRemind('question')) {
+        const cued = this.#cueAttention()
         try {
           const copy = formatQuestion(request, this.#locale(), this.#sessionTitleOf(request?.agent))
           void this.#remind(copy, { sound: !cued, silent: cued })
@@ -339,8 +367,8 @@ export default class DesktopNotifyService extends Service {
           this.diagnostics.note(`suppressed ptc question: duplicate ${key}`)
           return
         }
-        const cued = this.#cueAttention()
         if (!this.#shouldRemind('question')) return
+        const cued = this.#cueAttention()
         const copy = formatPtcQuestion(payload, this.#locale(), this.#sessionTitleOf(payload?.agent))
         void this.#remind(copy, { sound: !cued, silent: cued })
       } catch (error) {
@@ -400,8 +428,11 @@ export default class DesktopNotifyService extends Service {
           this.agentErrorAt.set(agent.id, now)
           return
         }
-        if (!this.#shouldRemind('errors')) return
+        // Mark the error before the notification switch. Even when the user
+        // disabled error toasts, the following idle must not be reported as a
+        // successful completion.
         this.agentErrorAt.set(agent.id, now)
+        if (!this.#shouldRemind('errors')) return
         void this.#remind(copy)
       } catch (error) {
         this.log(`error reminder failed: ${messageOf(error)}`, 'warn')
@@ -427,13 +458,14 @@ export default class DesktopNotifyService extends Service {
    * @returns {Promise<string>} Approval outcome.
    */
   async #handleApproval(request, next) {
+    /** @type {{ delegate: () => Promise<string>, handle?: object, cancel?: () => void, disposed: boolean, cancelled: boolean } | undefined} */
+    let pending
     let focus
     try {
       if (!this.config.enabled) {
         this.diagnostics.note('suppressed approval: plugin disabled')
         return await safeNext(next)
       }
-      const cued = this.#cueAttention()
       if (!this.config.approval.enabled) {
         this.diagnostics.note('suppressed approval: switch off')
         return await safeNext(next)
@@ -453,15 +485,20 @@ export default class DesktopNotifyService extends Service {
         this.diagnostics.note('suppressed approval: action labels are not usable')
         return await safeNext(next)
       }
+      // Play the cue only once the takeover is certain. Playing it before the
+      // suppression checks made a disabled or foreground approval beep without
+      // ever showing anything.
+      const cued = this.#cueAttention()
       const hasClient = this.#hasLiveClient()
       if (!hasClient) this.diagnostics.note('approval: no live client; timeout extended')
       const timeoutMs = this.config.approval.timeoutSeconds * 1000
       const effectiveTimeoutMs = hasClient ? timeoutMs : Math.max(timeoutMs, 120_000)
-      const pending = {
+      pending = {
         delegate: next,
         handle: undefined,
         cancel: undefined,
         disposed: false,
+        cancelled: false,
       }
       const disposed = Promise.withResolvers()
       pending.cancel = () => disposed.resolve({ kind: 'dispose' })
@@ -478,15 +515,22 @@ export default class DesktopNotifyService extends Service {
         timeoutSeconds: Math.max(5, Math.ceil(effectiveTimeoutMs / 1000)),
         onHandle: (handle) => {
           pending.handle = handle
+          // The focus racer may have won while the toast was still being
+          // created. Close it as soon as the handle exists instead of leaving
+          // a clickable toast behind.
+          if (pending.cancelled) {
+            void this.notifier.close(handle).catch(() => {})
+          }
         },
       })
       const racers = [shown.then((outcome) => ({ kind: 'notify', outcome }))]
-      // Always race the focus signal. The previous gate skipped it when the
-      // gateway reported no live client, which meant a window opened *after* the
-      // toast appeared could never withdraw it. The waiter is cancelled below,
-      // so an approval that ends by timeout or action leaves nothing behind.
-      focus = this.presence.waitForPresent()
-      racers.push(focus.promise.then(() => ({ kind: 'focus' })))
+      // Only race focus when the user asked for "hidden only". With the switch
+      // off, an already-foreground window made waitForPresent() resolve
+      // immediately and the toast was closed before it could appear.
+      if (this.config.approval.onlyWhenHidden) {
+        focus = this.presence.waitForPresent()
+        racers.push(focus.promise.then(() => ({ kind: 'focus' })))
+      }
       if (request?.signal !== undefined) {
         racers.push(new Promise((resolve) => {
           if (request.signal.aborted) resolve({ kind: 'abort' })
@@ -499,7 +543,10 @@ export default class DesktopNotifyService extends Service {
         await this.#closePending(pending)
         return 'cancelled'
       }
-      if (result.kind === 'dispose') return await safeNext(next)
+      if (result.kind === 'dispose') {
+        await this.#closePending(pending)
+        return await safeNext(next)
+      }
       if (result.kind === 'focus') {
         await this.#closePending(pending)
         return await safeNext(next)
@@ -519,7 +566,14 @@ export default class DesktopNotifyService extends Service {
       return 'unavailable'
     } catch (error) {
       this.log(`approval takeover failed: ${messageOf(error)}`, 'warn')
-      return 'unavailable'
+      if (pending !== undefined) {
+        try {
+          await this.#closePending(pending)
+        } catch (closeError) {
+          this.log(`approval cleanup failed: ${messageOf(closeError)}`, 'warn')
+        }
+      }
+      return await safeNext(next)
     } finally {
       focus?.cancel?.()
       this.pendingApproval = undefined
@@ -527,8 +581,8 @@ export default class DesktopNotifyService extends Service {
   }
 
   async #closePending(pending) {
-    if (pending.handle === undefined) return
-    await this.notifier.close(pending.handle)
+    pending.cancelled = true
+    if (pending.handle !== undefined) await this.notifier.close(pending.handle)
   }
 
   /**

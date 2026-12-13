@@ -8,6 +8,8 @@ import { normalizeConfig } from '../lib/normalize.js'
 import { requestRejection } from '../lib/routes.js'
 import { DedupeWindow, questionDedupeKey, recentlyErrored } from '../lib/dedupe.js'
 import { Diagnostics } from '../lib/diagnostics.js'
+import { evaluateHealth } from '../lib/health.js'
+import { isPlausibleHostAumid, pickIdentity, sameAppTarget } from '../lib/identity.js'
 import { Presence } from '../lib/presence.js'
 import { isRootSession } from '../lib/session.js'
 import {
@@ -583,4 +585,64 @@ test('requestRejection fails closed when the guard throws', () => {
     },
   }
   assert.equal(requestRejection(throwing, {}), 403)
+})
+
+test('health verdict prioritizes disabled, protocol and identity', () => {
+  assert.equal(evaluateHealth({ enabled: false }).code, 'disabled')
+  assert.equal(evaluateHealth({ platform: 'win32', capabilities: null }).code, 'unknown')
+  assert.equal(evaluateHealth({
+    platform: 'win32',
+    capabilities: { available: true, protocol: 'failed', appIdValidated: true },
+  }).code, 'protocol_missing')
+  assert.equal(evaluateHealth({
+    platform: 'win32',
+    capabilities: { available: true, protocol: 'registered', appIdValidated: false },
+  }).code, 'identity_unvalidated')
+})
+
+test('health verdict is ok for a validated identity and clean delivery', () => {
+  const verdict = evaluateHealth({
+    platform: 'win32',
+    capabilities: { available: true, protocol: 'registered', appIdValidated: true, appId: 'electron.app.DeepSeek Harness' },
+    lastDelivery: { ok: true },
+  })
+  assert.equal(verdict.level, 'ok')
+  assert.equal(verdict.code, 'ok')
+})
+
+test('health verdict treats a loaded native transport as healthy off Windows', () => {
+  const verdict = evaluateHealth({
+    platform: 'darwin',
+    capabilities: { available: true, platform: 'darwin' },
+  })
+  assert.equal(verdict.level, 'ok')
+  assert.equal(verdict.code, 'platform_native')
+})
+
+test('identity accepts only a plausible shortcut for this executable', () => {
+  const execPath = String.raw`C:\Apps\DeepSeek Harness.exe`
+  const target = String.raw`c:/apps/deepseek harness.exe`
+  assert.equal(sameAppTarget(execPath, target), true)
+  assert.equal(isPlausibleHostAumid('electron.app.DeepSeek Harness'), true)
+  assert.equal(isPlausibleHostAumid('com.tencent.wechat'), false)
+  const picked = pickIdentity({
+    execPath,
+    shortcuts: [{ appId: 'electron.app.DeepSeek Harness', target: execPath }],
+    probes: [{ appId: 'electron.app.DeepSeek Harness', registered: true, setting: 'HasIdentity' }],
+  })
+  assert.equal(picked?.appId, 'electron.app.DeepSeek Harness')
+  assert.equal(picked?.source, 'shortcut')
+})
+
+test('identity ignores a shortcut for another executable and unregistered identities', () => {
+  assert.equal(pickIdentity({
+    execPath: String.raw`C:\Apps\DeepSeek Harness.exe`,
+    shortcuts: [{ appId: 'electron.app.DeepSeek Harness', target: String.raw`C:\Other\Other.exe` }],
+    probes: [],
+  }), null)
+  assert.equal(pickIdentity({
+    execPath: String.raw`C:\Apps\DeepSeek Harness.exe`,
+    shortcuts: [{ appId: 'electron.app.DeepSeek Harness', target: String.raw`C:\Apps\DeepSeek Harness.exe` }],
+    probes: [{ appId: 'electron.app.DeepSeek Harness', registered: true, setting: 'NoIdentity' }],
+  }), null)
 })

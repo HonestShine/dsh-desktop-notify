@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [0.3.0] - 2026-12-13
+
+### Added
+
+- **Health verdict**: `GET /desktop-notify/health` returns a stable `ok` / `warn` / `error` verdict with the failing stage, a short hint, and the actions that can fix it (test, repair, export).
+- **Conservative Windows identity selection**: a shortcut candidate is accepted only when it is plausible for DSH and its target matches the running executable, so another Electron app's AUMID cannot silently take over the toast header.
+
+### Fixed
+
+- **Approval focus race**: when `approval.onlyWhenHidden` is on, a focus change that wins before the toast handle exists now closes the toast as soon as it appears instead of leaving a clickable stale notification.
+- **Foreground approval takeover**: with `approval.onlyWhenHidden` off, a foreground window no longer resolves the presence waiter immediately and withdraws the toast before it can be shown.
+- **Handler failure fallback**: an exception inside the approval takeover now closes any pending toast and always falls back to DSH's native approval panel instead of returning no decision.
+- **Click/close race**: the WinRT transport registers its pending entry before showing the toast; a focus/close that wins during the show call now removes the toast instead of leaving it clickable.
+- **Cue suppression order**: approval and question cues now play only after the event switch and foreground suppression checks have passed, and error markers are recorded before the error-switch check so a delayed idle event cannot produce a false completion toast.
+
 ## [0.2.5] - 2026-12-12
 
 ### Changed
