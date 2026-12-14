@@ -7,6 +7,15 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.1] - 2026-12-14
+
+### 变更
+
+- **适配 DSH 0.3.0-rc.2**：按 `dsh-v0.3.0-rc.2` 逐项核对 `approval/request`、`user-questions/request`、`agent/status|error|disposed`、`sessionTitle.get`、`configForms`、`settings.section`、`typertGateway.hasLiveClient` 与 web-server 路由契约；与插件相关的接口文件与 0.3.0-rc.1 完全一致，无需改代码。
+- **宿主范围**：`engines.dsh` 维持 `>=0.2.0-rc.2 <0.4.0-0`；0.3.0-rc.2 仍携带 cordis 4.2.0 / schemastery 3.20.0，现有 peer 范围 `^4.0.0` / `^3.18.0` 均已覆盖。
+- **上游变化**：0.3.0-rc.2 为 68 个提交的增量版本（CUA bundle 退休/迁移与插件管理器插槽新增 `plugins.item.control` / `openItem`），不涉及通知、审批、提问或设置契约。
+- 通知、音效、健康检查与平台行为保持不变。
+
 ## [0.3.0] - 2026-12-13
 
 稳定版：macOS 点击激活与平台专属健康检查。

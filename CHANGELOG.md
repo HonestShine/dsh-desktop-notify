@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [0.3.1] - 2026-12-14
+
+### Changed
+
+- **DSH 0.3.0-rc.2 compatibility**: audited `approval/request`, `user-questions/request`, `agent/status|error|disposed`, `sessionTitle.get`, `configForms`, `settings.section`, `typertGateway.hasLiveClient` and the web-server route contract against `dsh-v0.3.0-rc.2`; every plugin-facing interface file is unchanged versus 0.3.0-rc.1, so no code change was required.
+- **Host range**: `engines.dsh` stays `>=0.2.0-rc.2 <0.4.0-0`; 0.3.0-rc.2 still ships cordis 4.2.0 / schemastery 3.20.0, covered by the existing peer ranges `^4.0.0` / `^3.18.0`.
+- **Upstream changes**: 0.3.0-rc.2 is a 68-commit increment (CUA bundle retirement/migration and plugin-manager slot additions `plugins.item.control` / `openItem`); none touch notification, approval, question or settings contracts.
+- Notifications, sounds, health checks and platform behavior are unchanged.
+
 ## [0.3.0] - 2026-12-13
 
 Stable release: macOS click activation and platform-specific health checks.
