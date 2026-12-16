@@ -4,14 +4,16 @@
  *
  *   node scripts/winrt-probe.mjs [seconds] [--auto]
  *
- * `--auto` simulates the button click through the same VBS protocol handler, so
- * the whole show -> activate.vbs -> rendezvous -> drain path can be checked
+ * `--auto` simulates the button click through the stable PowerShell entry, so
+ * the whole show -> leased intent -> drain path can be checked
  * without a human click.
  */
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WinRtNotifier } from '../lib/winrt.js'
+import { protocolPaths } from '../lib/protocol.js'
+import { powershellPath } from '../lib/winrt-paths.js'
 
 const args = process.argv.slice(2)
 const auto = args.includes('--auto')
@@ -25,7 +27,8 @@ const notifier = new WinRtNotifier({
   logger: (message) => console.error(`[winrt-probe] ${message}`),
 })
 
-console.log('capabilities', JSON.stringify(await notifier.capabilities()))
+const capabilities = await notifier.capabilities()
+console.log('capabilities', JSON.stringify(capabilities))
 let handle
 const keepAlive = setInterval(() => {}, 1000)
 const shown = notifier.show({
@@ -46,10 +49,11 @@ if (auto) {
   if (handle === undefined) {
     console.error('[winrt-probe] no handle was returned; cannot simulate the click')
   } else {
-    const dir = path.join(process.env.LOCALAPPDATA ?? '', 'dsh-desktop-notify', 'actions')
-    const uri = `dshnotify:?token=${handle.token}&decision=allow-once`
-    const wscript = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'wscript.exe')
-    const child = spawn(wscript, ['//B', '//Nologo', path.join(pluginDir, 'assets', 'activate.vbs'), dir, uri], {
+    const generation = handle.generation ?? capabilities.protocolGeneration
+    const uri = `dshnotify:?token=${generation}.${handle.token}&decision=allow-once`
+    const child = spawn(powershellPath(), [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', protocolPaths().entry, uri,
+    ], {
       stdio: 'ignore',
       windowsHide: true,
     })
@@ -57,7 +61,7 @@ if (auto) {
       child.once('exit', resolve)
       child.once('error', reject)
     })
-    console.log('auto-click', JSON.stringify({ dir, uri: 'dshnotify:?token=<uuid>&decision=allow-once' }))
+    console.log('auto-click', JSON.stringify({ uri: 'dshnotify:?token=<generation>.<token>&decision=allow-once' }))
   }
 }
 
@@ -65,4 +69,8 @@ const outcome = await shown
 clearInterval(keepAlive)
 console.log('outcome', JSON.stringify(outcome))
 notifier.clearAll()
+const released = await notifier.unregisterProtocol()
+if (released.removed !== true && capabilities.protocol === 'registered') {
+  console.error('[winrt-probe] protocol unregistration did not remove the registration', JSON.stringify(released))
+}
 process.exitCode = outcome.reason === 'action' ? 0 : 1

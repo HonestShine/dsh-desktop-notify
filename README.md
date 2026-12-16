@@ -33,7 +33,7 @@ The DeepSeek Harness desktop app ships Windows and macOS installers; this plugin
 | Capability | Windows | macOS |
 |---|---|---|
 | Notification display | WinRT toast (PowerShell) | terminal-notifier |
-| Inline buttons | Yes (`dshnotify:` protocol + VBS) | Yes |
+| Inline buttons | Yes (`dshnotify:` leased protocol + PowerShell) | Yes |
 | Click callback | VBS writes a rendezvous JSON | stdout |
 | Click activation | Protocol callback focuses DSH | `-activate` with an auto-detected/overridden bundle id |
 | System sound | toast `<audio ms-winsoundevent:...>` | system sound names (Bottle, etc.) |
@@ -133,7 +133,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 ### Notes
 
 - The commands above use the `web` profile (the one `dsh web` boots). The desktop (Electron) `desktop` profile is managed by the application itself; the CLI rejects `--profile desktop`, so use the app's built-in `plugin_manager` to install the same directory or tarball.
-- **Notification service lifecycle**: on load/enable the plugin registers the `dshnotify:` protocol (registry `HKCU\Software\Classes\dshnotify`, with a per-instance nonce); on disable or uninstall it unregisters the protocol and cleans the `%LOCALAPPDATA%\dsh-desktop-notify` polling directory. A plugin reload skips the unregistration of the old instance (nonce mismatch), so a fresh registration is never deleted.
+- **Notification service lifecycle**: on enable the plugin acquires a heartbeat-backed generation, deploys the stable signed-content entry marker to `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1`, and only then registers `HKCU\Software\Classes\dshnotify`. Registration is serialized and refuses to overwrite a live different owner or a foreign/modified key. Disable or uninstall first removes its generation lease, then asks the native broker to delete only the exact owned registry topology for that generation; modified or newer registrations are left untouched. Expired leases from crashed processes can be taken over.
 - Uninstall: `dsh plugin --profile web remove dsh-desktop-notify` (the protocol is unregistered on disable/uninstall; no manual registry cleanup).
 - The plugin writes into a profile and affects every session in it; disabling/uninstalling restores the native behavior.
 - If the settings page does not appear after the first install, restart `dsh web` and press F5 again.
@@ -208,7 +208,7 @@ The configuration lives in the profile's `cordis.patch.yml` (written by the sett
 
 1. Open **Settings → System → Notifications** and make sure both the notification master switch and DeepSeek Harness notifications are on, and that Focus assist / Do not disturb is not blocking them.
 2. The notification header should show **DeepSeek Harness** and the app icon. The plugin automatically reads the AppUserModelID of `DeepSeek Harness.lnk` in the Start Menu (created by the installer); if it shows the raw AUMID or the wrong icon, verify that shortcut exists, or set an AppUserModelID override under **Settings → Notifications → Advanced → Windows notification identity**.
-3. Normally the plugin registers `dshnotify:` on load (and unregisters it on disable/uninstall); if buttons stop working, use "Repair notification button protocol" in the plugin settings to re-register. The registration lives under `HKCU\Software\Classes\dshnotify` and points at the plugin's `assets/activate.vbs`.
+3. Normally the plugin registers `dshnotify:` when enabled (and unregisters on disable/uninstall); if buttons stop working, use "Repair notification button protocol" in the plugin settings to re-register. The registration lives under `HKCU\Software\Classes\dshnotify` and invokes the stable per-user `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1\protocol-entry.ps1`, not a script inside the replaceable plugin package.
 4. Clicking a button starts `wscript.exe`, which writes a JSON file into `%LOCALAPPDATA%\dsh-desktop-notify\actions`; the Host polls that directory while a button toast is pending. If no new file appears, check whether Windows blocks `wscript.exe` or security software blocks the custom protocol. `GET /desktop-notify/debug` lists the most recent suppression reasons.
 5. System sounds are played by the toast's `<audio ms-winsoundevent:...>`; built-in/custom sounds are played by `SoundPlayer`. If neither plays, check the system notification sound settings.
 
@@ -226,7 +226,7 @@ The configuration lives in the profile's `cordis.patch.yml` (written by the sett
 - **Host plugin** (`index.js`): registers the Cordis Service `desktopNotify`; listens for `approval/request` (`prepend + global`), `user-questions/request`, `tool/ptc-dispatch-start|dispatch`, `agent/status`, `agent/error`, `agent/disposed` and the read-only `session/event` stream (turn-end reason + reply text, with a bounded per-session cache); Windows uses `lib/winrt.js` (WinRT toast + protocol callback + `assets/resolve-aumid.ps1` for the notification identity), macOS uses `lib/notifier.js` (terminal-notifier via node-notifier) and `lib/macos.js` (bundle-id detection); `lib/sound.js` plays the notification sound and the interaction cue (two independent `SoundPlayer` instances); `lib/presence.js` tracks multi-window focus. The interaction cue plays only when the corresponding reminder is not suppressed by the event switch or foreground rule.
 - **Client plugin** (`client.js`): always reports window focus, idle time and locale; registers the settings page under `settings.section`, reads and writes Host configuration through `ctx.configForms.get('desktop-notify')`, and uses same-origin `/desktop-notify/*` routes for testing, preview, status, diagnostics and Windows protocol repair. 0.2.2+ registers the native `settings.section.icon`; 0.2.0/0.2.1 use a DOM patch (`data-shortcut-modal="settings"` + a label `<span>`) and keep the shell's default gear if it fails.
 - **HTTP routes**: `/desktop-notify/status|health|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`, all gated by `ctx.connection.requestRejection(req)`, JSON body limited to 16 KiB.
-- **Windows action flow**: `assets/winrt-toast.ps1` shows the toast; clicking `<action activationType="protocol" arguments="dshnotify:?token=...&decision=...">` makes `assets/activate.vbs` write a rendezvous file; the Host polls every 300 ms **only while a button-bearing toast is pending** and resolves the approval by token. A click that lands within 400 ms after the timeout is still accepted.
+- **Windows action flow**: `assets/winrt-toast.ps1` shows the toast; clicking `<action activationType="protocol" arguments="dshnotify:?token=<generation>.<token>&decision=...">` invokes the stable entry. It accepts only canonical UUIDs and bounded decisions for the currently registered generation, writes one new bounded intent file in that generation's private inbox, and never executes or decodes URI data. The owning notifier accepts it only for a currently pending button and deletes it after the first claim; replays, expired generations, timeouts and unknown tokens are ignored.
 - **Approval coordination**: pending approvals are delegated back to the native panel only while an active Client exists; without a Client the notification buttons are required, with a hard 2-minute cap that closes them as `unavailable`.
 - **No DSH core changes**: `app.asar`, Electron main/preload are untouched and no IPC is added.
 
@@ -238,12 +238,12 @@ node --check index.js
 node --check client.js
 node test/unit.test.js          # run node:test directly (do not use --test spawn under a sandbox)
 node scripts/winrt-probe.mjs 300   # Windows: real WinRT toast + protocol button callback
-node scripts/winrt-probe.mjs 300 --auto  # Windows: same, but simulate the button click through activate.vbs
+node scripts/winrt-probe.mjs 300 --auto  # Windows: same, but simulate the button click through the stable entry
 node scripts/notify-probe.mjs 300  # macOS: terminal-notifier probe
 node scripts/make-chime.mjs        # regenerate assets/notify.wav and assets/alert.wav
 ```
 
-> The probes normally wait for you to click a button; `--auto` simulates that click through the same `activate.vbs` handler. Under the restricted DSH sandbox child processes / named pipes may be blocked, so run them in a normal terminal or an elevated sandbox. The Host process is not affected by that sandbox at runtime. Disable the plugin before running `winrt-probe.mjs` so its watcher does not consume the callback file first.
+> The probes normally wait for you to click a button; `--auto` simulates that click through the same registered PowerShell entry. Under the restricted DSH sandbox child processes / registry writes may be blocked, so run them in a normal terminal or an elevated sandbox. The host process is not affected by that sandbox at runtime. Disable the plugin before running `winrt-probe.mjs` so only the probe owns the generation.
 
 ## Inspiration
 
@@ -256,7 +256,7 @@ The bell icon, idle-away detection and session-title body are interactions inspi
 ## Known limitations
 
 - macOS notifications cannot be branded as DeepSeek Harness (third-party notifier limitation).
-- Windows uses WinRT plus a custom protocol; the first registration writes `HKCU\Software\Classes\dshnotify`. If security software blocks `wscript.exe`, button callbacks are unavailable.
+- Windows uses WinRT plus a custom protocol; the first registration writes `HKCU\Software\Classes\dshnotify`. If security software blocks the registered system `powershell.exe` command, button callbacks are unavailable. A foreign or modified registration is reported as a conflict and is never overwritten or deleted.
 - Windows custom audio only supports WAV; system sound names must start with `Notification.`.
 - Action labels are sanitized (`,`, `;` and a leading `-` are removed; max 24 characters); action ids keep only letters, digits, `_` and `-`; at most 3 buttons.
 - Concurrent approvals: only one is taken over; the rest go to the in-app panel.

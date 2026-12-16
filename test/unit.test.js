@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -13,6 +14,7 @@ import { isPlausibleHostAumid, pickIdentity, sameAppTarget } from '../lib/identi
 import { appBundleFromExecPath, normalizeBundleId, resolveMacBundleId } from '../lib/macos.js'
 import { Presence } from '../lib/presence.js'
 import { isRootSession } from '../lib/session.js'
+import { chooseGeneration, parseIntent, ProtocolCoordinator, validHeartbeat } from '../lib/protocol.js'
 import {
   formatApproval,
   formatDuration,
@@ -167,12 +169,124 @@ test('isActionToken accepts only the UUID tokens this transport mints', () => {
   assert.equal(isActionToken(undefined), false)
 })
 
-test('activate.vbs validates the protocol token and decision before writing', () => {
-  const source = readFileSync(ACTIVATE_VBS, 'utf8')
-  assert.match(source, /tokenPattern = "\^\[0-9a-fA-F\]\{8\}-/u)
-  assert.match(source, /decisionPattern = "\^\[A-Za-z0-9_-\]\{1,64\}\$"/u)
-  assert.match(source, /If Not re\.Test\(token\) Then WScript\.Quit/u)
-  assert.match(source, /If Not re\.Test\(decision\) Then WScript\.Quit/u)
+test('retired package activators refuse to write caller-controlled scripts or inboxes', () => {
+  for (const name of ['activate.vbs', 'register-protocol.ps1', 'unregister-protocol.ps1']) {
+    const source = readFileSync(fileURLToPath(new URL(`../assets/${name}`, import.meta.url)), 'utf8')
+    assert.doesNotMatch(source, /CreateObject|New-Object|Set-Content|Add-Content|SetValue|CreateSubKey|FromBase64String/iu)
+    assert.match(source, /Retired|retired|disabled/u)
+  }
+})
+
+test('native protocol activation accepts only canonical leasing URIs', () => {
+  const source = readFileSync(fileURLToPath(new URL('../assets/protocol-entry.ps1', import.meta.url)), 'utf8')
+  assert.match(source, /\^dshnotify:\\\?token=/u)
+  assert.match(source, /CreateNew/u)
+  assert.match(source, /IndexOfAny\(\[char\[\]\]/u)
+  assert.match(source, /ReparsePoint/u)
+  assert.match(source, /CompareOrdinal/u)
+  assert.match(source, /Start-Process -FilePath 'dsh:\/\/open'/u)
+  assert.doesNotMatch(source, /Invoke-Expression|iex |FromBase64String/u)
+})
+
+test('native broker removes only exact owned registry topology and generation', () => {
+  const source = readFileSync(fileURLToPath(new URL('../assets/protocol-broker.ps1', import.meta.url)), 'utf8')
+  assert.match(source, /Same-Set \(Value-Names \$root\)/u)
+  assert.match(source, /Same-Set \(Subkey-Names \$root\)/u)
+  assert.match(source, /\$view\.generation -ine \$Generation/u)
+  assert.match(source, /\$view\.command -cne \$desiredCommand/u)
+  assert.match(source, /OpenSubKey\(\$RegistryPath, \$true\)/u)
+  assert.doesNotMatch(source, /DeleteSubKeyTree\(\$RegistryPath, \$false\)[\s\S]{0,80}DSHNotifyOwnership/u)
+})
+
+test('protocol heartbeats select one bounded deterministic generation', () => {
+  const a = '11111111-1111-4111-8111-111111111111'
+  const b = '22222222-2222-4222-8222-222222222222'
+  const now = 10000
+  const beat = (generation, expiresAt, pid = 42) => ({ version: 1, generation, pid, expiresAt })
+  assert.equal(validHeartbeat(beat(a, now + 1), a, now), true)
+  assert.equal(validHeartbeat(beat(a, now), a, now), false)
+  assert.equal(validHeartbeat(beat(a, now + 86400001), a, now), false)
+  assert.equal(validHeartbeat({ ...beat(a, now + 1), pid: 0 }, a, now), false)
+  assert.equal(validHeartbeat({ ...beat(a, now + 1), generation: b }, a, now), false)
+  assert.equal(validHeartbeat({ ...beat(a, now + 1), claimedAt: now + 60001 }, a, now), false)
+  assert.equal(chooseGeneration([{ generation: b, value: { ...beat(b, now + 1), claimedAt: now - 10 } }, { generation: a, value: { ...beat(a, now + 1), claimedAt: now - 5 } }], now), b)
+  assert.equal(chooseGeneration([{ generation: b, value: { ...beat(b, now + 1), claimedAt: now - 5 } }, { generation: a, value: { ...beat(a, now + 1), claimedAt: now - 5 } }], now), a)
+  assert.equal(chooseGeneration([{ generation: a, value: { ...beat(a, now + 1), expiresAt: now - 1 } }], now), undefined)
+})
+
+test('protocol intent parser rejects extra keys and hostile shapes', () => {
+  const generation = '11111111-1111-4111-8111-111111111111'
+  const token = '22222222-2222-4222-8222-222222222222'
+  const intent = { version: 1, generation, token, action: 'allow-once' }
+  assert.deepEqual(parseIntent(JSON.stringify(intent)), intent)
+  for (const value of [
+    'null', '[]', JSON.stringify({ ...intent, extra: true }), JSON.stringify({ ...intent, action: '../x' }),
+    JSON.stringify({ ...intent, generation: '../x' }), JSON.stringify({ ...intent, token: 1 }),
+    JSON.stringify({ ...intent, version: '1' }), 'x'.repeat(2049),
+  ]) assert.equal(parseIntent(value), undefined)
+})
+
+test('protocol coordinator registers before active and fences exact generation on release', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const calls = []
+  const lost = []
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), renew: 50, poll: 50, ttl: 1000,
+    onLost: (reason) => lost.push(reason),
+    nativeBroker: async ({ action }) => { calls.push(action); return { ok: true, state: 'owned' } },
+  })
+  const result = await coordinator.acquire()
+  assert.equal(result.ok, true)
+  assert.deepEqual(calls, ['register'])
+  assert.equal(existsSync(coordinator.heartbeat), true)
+
+  const contender = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), ttl: 1000,
+    nativeBroker: async ({ action }) => { calls.push(`contender:${action}`); return { ok: true, state: 'owned' } },
+  })
+  // A contender with a lower valid generation cannot take over a live owner.
+  writeFileSync(path.join(root, 'generations', '00000000-0000-4000-8000-000000000001.json'),
+    JSON.stringify({ version: 1, generation: '00000000-0000-4000-8000-000000000001', pid: 1, expiresAt: Date.now() + 1000 }))
+  await coordinator.tick()
+  assert.equal(coordinator.status().state, 'revoked')
+  assert.equal(lost.length, 1)
+  assert.equal(contender.status().ok, false)
+
+  const released = await coordinator.release()
+  assert.equal(released.ok, true)
+  assert.equal(released.removed, false)
+  assert.equal(existsSync(coordinator.heartbeat), false)
+  assert.deepEqual(calls, ['register'])
+})
+
+test('protocol coordinator unregisters on lifecycle teardown and ignores replayed intents', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const calls = []
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), renew: 1000, poll: 1000, ttl: 5000,
+    nativeBroker: async ({ action, args }) => { calls.push([action, args]); return { ok: true, state: 'owned', removed: true } },
+  })
+  assert.equal((await coordinator.acquire()).ok, true)
+  const seen = []
+  coordinator.onIntent = (intent) => seen.push(intent)
+  const intent = { version: 1, generation: coordinator.generation,
+    token: '22222222-2222-4222-8222-222222222222', action: 'reject' }
+  const intentFile = path.join(coordinator.paths.inbox, `${coordinator.generation}-reject-${'a'.repeat(32)}.json`)
+  writeFileSync(intentFile, JSON.stringify(intent))
+  coordinator.drain()
+  assert.equal(seen.length, 1)
+  coordinator.drain()
+  assert.equal(seen.length, 1)
+  const released = await coordinator.release()
+  assert.equal(released.ok, true)
+  assert.equal(released.removed, true)
+  assert.deepEqual(calls.map(([action]) => action), ['register', 'unregister'])
+  assert.equal(existsSync(coordinator.heartbeat), false)
+  assert.equal(existsSync(intentFile), false)
+  await coordinator.release()
+  assert.deepEqual(calls.map(([action]) => action), ['register', 'unregister'])
 })
 
 test('mapOutcome resolves Windows button labels', () => {

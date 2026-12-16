@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [0.3.3-rc.1] - 2026-12-16
+
+Preview only: security hardening for the Windows notification action protocol. This prerelease is not published to npm.
+
+### Security
+
+- **Leased protocol ownership**: generation heartbeats, first-claimant election and a native registry transaction prevent two live windows from overwriting each other's handler, including a contender with a lower UUID.
+- **Exact registration and unregistration**: the broker refuses foreign or modified registry topology, replaces only an owned stable entry, and deletes only the matching owned generation. A stale or losing instance cannot remove the new owner's handler.
+- **Stable, bounded activation boundary**: the registered command invokes a per-user stable PowerShell entry with canonical UUID/decision validation. It never loads scripts from the replaceable package. Intents are bounded, create-new files carrying generation, token and action; claims are single-use and accepted only by the owning notifier while the token is pending.
+- **Retired unsafe legacy scripts**: package-side VBS/registry helpers no longer write caller-controlled files or remove wildcard registry matches. Removed install-time environment-controlled script paths and non-action polling directory ambiguity.
+
 ## [0.3.2] - 2026-12-16
 
 ### Changed

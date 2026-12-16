@@ -69,6 +69,7 @@ export default class DesktopNotifyService extends Service {
           soundMode: this.config.sound.mode,
           systemName: this.config.sound.systemName,
           pluginDir: PLUGIN_DIR,
+          enabled: this.config.enabled,
           logger: (message) => this.log(message, 'warn'),
         })
       : new Notifier({

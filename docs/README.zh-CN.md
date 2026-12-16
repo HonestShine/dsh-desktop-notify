@@ -33,7 +33,7 @@ DeepSeek Harness 桌面端仅提供 Windows 与 macOS 安装包，本插件只�
 | 能力 | Windows | macOS |
 |---|---|---|
 | 通知显示 | WinRT Toast（PowerShell） | terminal-notifier |
-| 通知内按钮 | 支持（`dshnotify:` 协议 + VBS） | 支持 |
+| 通知内按钮 | 支持（`dshnotify:` 租约协议 + PowerShell） | 支持 |
 | 点击回传 | VBS 写入 rendezvous JSON | stdout |
 | 点击激活 | 协议回调聚焦 DSH | `-activate`，使用自动检测或覆盖的 bundle id |
 | 系统提示音 | toast `<audio ms-winsoundevent:...>` | 系统声音名（Bottle 等） |
@@ -132,7 +132,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 ### 说明
 
 - 上面命令里的 profile 是 `web`（`dsh web` 用的 profile）。桌面端（Electron）的 `desktop` profile 由应用自己管理，CLI 会拒绝 `--profile desktop`，请改用桌面端内置的 `plugin_manager` 安装同一目录或 tarball。
-- **通知服务生命周期**：插件加载/启用时注册 `dshnotify:` 协议（注册表 `HKCU\Software\Classes\dshnotify`，带每实例 nonce）；禁用或卸载时自动注销该协议并清理 `%LOCALAPPDATA%\dsh-desktop-notify` 轮询目录。插件重载时旧实例的注销会因 nonce 不匹配而跳过，不会误删新实例的注册。
+- **通知服务生命周期**：启用时先取得带心跳的 generation 租约，再向 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1` 部署带所有权标记的稳定入口，成功后才注册 `HKCU\Software\Classes\dshnotify`。原生事务锁串行化注册，拒绝覆盖其他存活所有者或外来/被修改的键。禁用或卸载先撤下自己的租约，再仅删除与当前 generation 及完整拥有拓扑精确匹配的注册；修改过或属于新实例的注册绝不误删。崩溃进程的租约过期后可由新实例接管。
 - 卸载：`dsh plugin --profile web remove dsh-desktop-notify`（卸载/禁用后协议会自动注销，无需手工清理注册表）。
 - 插件写入 profile，影响该 profile 的所有会话；禁用/卸载后恢复原生行为。
 - 首次安装后若设置页没有立即出现，重启 `dsh web` 再 F5 刷新。
@@ -207,7 +207,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 1. 打开 **设置 → 系统 → 通知**，确认「通知」总开关与 DeepSeek Harness 的通知都开启，且专注助手/勿扰没有拦截。
 2. 通知头应显示 **DeepSeek Harness** 和应用图标。插件会自动读取开始菜单里 `DeepSeek Harness.lnk` 的 AppUserModelID（安装包已创建）；如果显示成了 AUMID 原文或图标不对，确认该快捷方式存在，或在 **设置 → 通知提醒 → 高级 → Windows 通知身份** 里手工填写 AppUserModelID 覆盖。
-3. 正常情况下插件加载时会自动注册 `dshnotify:`（禁用/卸载时自动注销）；若按钮失效，可在插件设置页点击「修复通知按钮协议」重新注册；注册命令位于 `HKCU\Software\Classes\dshnotify`，指向插件的 `assets/activate.vbs`。
+3. 正常情况下插件启用时会自动注册 `dshnotify:`（禁用/卸载时自动注销）；若按钮失效，可在插件设置页点击「修复通知按钮协议」重新注册；注册表项位于 `HKCU\Software\Classes\dshnotify`，调用每用户稳定入口 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1\protocol-entry.ps1`，不依赖可被更新替换的插件包脚本路径。
 4. 按钮点击会启动 `wscript.exe` 写一个 JSON 到 `%LOCALAPPDATA%\dsh-desktop-notify\actions`，由 Host 在存在待处理按钮时轮询消费。若该目录没有新文件，检查 Windows 是否拦截了 `wscript.exe`，或安全软件是否阻止了自定义协议；`GET /desktop-notify/debug` 可查看最近的抑制原因。
 5. 系统提示音由 toast 的 `<audio ms-winsoundevent:...>` 播放；自定义/内置铃声由 `SoundPlayer` 播放。两者都不响时检查系统通知声音设置。
 
@@ -225,7 +225,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 - **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/notifier.js`（node-notifier / terminal-notifier）与 `lib/macos.js`（bundle id 检测），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音只在对应提醒未被事件开关或前台规则抑制时播放。
 - **Client 插件**（`client.js`）：始终上报窗口焦点、空闲时间与 locale；在 `settings.section` 注册配置页，通过 `ctx.configForms.get('desktop-notify')` 读写 Host 配置，通过同源 `/desktop-notify/*` 路由做测试、试听、状态查询、诊断与 Windows 协议修复；0.2.2+ 注册原生 `settings.section.icon`，0.2.0/0.2.1 用 DOM 补丁（`data-shortcut-modal="settings"` + 标签 `<span>`），失败时保留外壳默认齿轮。
 - **HTTP 路由**：`/desktop-notify/status|health|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`，全部经过 `ctx.connection.requestRejection(req)` 鉴权，JSON body 上限 16 KiB。
-- **Windows 行动作**：`assets/winrt-toast.ps1` 显示 toast；`<action activationType="protocol" arguments="dshnotify:?token=...&decision=...">` 点击后由 `assets/activate.vbs` 写 rendezvous 文件；Host 只在存在待处理按钮时每 300ms 轮询并解析，按 token 解析为审批结果。超时后 400ms 内到达的点击仍会被接收。
+- **Windows 行动作**：`assets/winrt-toast.ps1` 显示 toast；点击 `<action activationType="protocol" arguments="dshnotify:?token=<generation>.<token>&decision=...">` 调用稳定入口。入口仅接受规范 UUID 和已注册 generation 的有界动作标识，在该 generation 的私有收件箱创建单个新的有界意图文件，不执行也不解码 URI 数据。所属通知器只接受当前待处理按钮的第一次认领，消费后即删除；重放、过期 generation、超时与未知 token 均被忽略。
 - **审批协同**：只有存在活跃 Client 时才把未决审批委托回原生面板；无 Client 时依赖通知按钮完成，硬上限 2 分钟后以 `unavailable` 关闭。
 - **无 DSH 核心改动**：不修改 `app.asar`、Electron main/preload，不新增 IPC。
 
@@ -237,12 +237,12 @@ node --check index.js
 node --check client.js
 node test/unit.test.js          # node:test 直接运行（沙箱下不要用 --test spawn）
 node scripts/winrt-probe.mjs 300   # Windows：真实 WinRT toast + 协议按钮回传
-node scripts/winrt-probe.mjs 300 --auto  # Windows：同上，并通过 activate.vbs 自动模拟点击
+node scripts/winrt-probe.mjs 300 --auto  # Windows：同上，并通过稳定入口自动模拟点击
 node scripts/notify-probe.mjs 300  # macOS：terminal-notifier 探针
 node scripts/make-chime.mjs        # 重新生成 assets/notify.wav 与 assets/alert.wav
 ```
 
-> 探针默认等待用户点击按钮；`--auto` 会通过同一个 `activate.vbs` 处理器模拟点击。在 DSH 受限沙箱下，子进程/命名管道可能被拦截，需在普通终端或提权沙箱中运行。实际运行时 Host 进程不受该沙箱限制。运行 `winrt-probe.mjs` 前请先禁用插件，避免插件的 watcher 抢先消费回传文件。
+> 探针默认等待用户点击按钮；`--auto` 会通过同一个已注册的 PowerShell 入口模拟点击。在 DSH 受限沙箱下，子进程或注册表写入可能被拦截，需在普通终端或提权沙箱中运行。实际运行时 Host 进程不受该沙箱限制。运行 `winrt-probe.mjs` 前请先禁用插件，确保只有探针持有 generation。
 
 ## 灵感来源
 
@@ -255,7 +255,7 @@ node scripts/make-chime.mjs        # 重新生成 assets/notify.wav 与 assets/a
 ## 已知限制
 
 - macOS 通知身份无法显示为 DeepSeek Harness（第三方 notifier 限制）。
-- Windows 使用 WinRT + 自定义协议；首次注册会写 `HKCU\Software\Classes\dshnotify`。若安全软件禁止 `wscript.exe`，按钮回传不可用。
+- Windows 使用 WinRT + 自定义协议；首次注册会写 `HKCU\Software\Classes\dshnotify`。若安全软件禁止注册命令调用系统 `powershell.exe`，按钮回传不可用。遇到外来或被修改的注册会报告冲突，不覆盖也不删除。
 - Windows 自定义音频只支持 WAV；系统声音名必须以 `Notification.` 开头。
 - 动作标签会被清洗（去除 `,`/`;`、开头 `-`，上限 24 字符）；动作 id 只保留字母、数字、`_`、`-`；最多 3 个按钮。
 - 多个审批同时到达时只接管一个，其余交给应用内面板。

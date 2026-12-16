@@ -1,0 +1,269 @@
+param(
+  [Parameter(Mandatory = $true)]
+  [ValidateSet('register', 'unregister', 'status', 'cleanup')]
+  [string]$Action,
+  [Parameter(Mandatory = $true)]
+  [string]$StateRoot,
+  [Parameter(Mandatory = $true)]
+  [string]$EntrySource,
+  [string]$Generation = '',
+  [string]$RegistryPath = 'Software\Classes\dshnotify'
+)
+
+$ErrorActionPreference = 'Stop'
+$schema = 'dsh-desktop-notify.protocol.v1'
+$marker = '# dsh-desktop-notify protocol entry v1'
+$result = [ordered]@{ ok = $false; removed = $false; state = 'failed'; reason = '' }
+$lock = $null
+
+function Emit-Result {
+  $result | ConvertTo-Json -Compress
+}
+
+function Same-Set([object[]]$left, [object[]]$right) {
+  $a = @($left | ForEach-Object { [string]$_ } | Sort-Object -CaseSensitive)
+  $b = @($right | ForEach-Object { [string]$_ } | Sort-Object -CaseSensitive)
+  if ($a.Count -ne $b.Count) { return $false }
+  for ($i = 0; $i -lt $a.Count; $i++) {
+    if ($a[$i] -cne $b[$i]) { return $false }
+  }
+  return $true
+}
+
+function Value-Names($key) {
+  return @($key.GetValueNames() | ForEach-Object {
+    if ([string]::IsNullOrEmpty($_)) { '@' } else { $_ }
+  })
+}
+
+function Subkey-Names($key) {
+  return @($key.GetSubKeyNames() | Sort-Object -CaseSensitive)
+}
+
+function Is-OwnedEntry([string]$file) {
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+  $text = [IO.File]::ReadAllText($file)
+  return $text.StartsWith($marker, [StringComparison]::Ordinal)
+}
+
+function Deploy-Entry {
+  if (-not [IO.File]::Exists($EntrySource)) { throw 'protocol entry source is missing' }
+  if (-not (Is-OwnedEntry $EntrySource)) { throw 'protocol entry source has no ownership marker' }
+  foreach ($p in @($StateRoot, (Join-Path $StateRoot 'inbox'), (Join-Path $StateRoot 'generations'))) {
+    if (-not (Test-Path -LiteralPath $p -PathType Container)) { throw 'protocol state directory is missing' }
+    $item = Get-Item -LiteralPath $p -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'reparse points are not allowed in protocol state' }
+  }
+  $entry = Join-Path $StateRoot 'protocol-entry.ps1'
+  if ([IO.File]::Exists($entry)) {
+    $item = Get-Item -LiteralPath $entry -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'reparse points are not allowed in protocol state' }
+    if (-not (Is-OwnedEntry $entry)) { throw 'foreign file occupies the stable protocol entry' }
+  }
+  $bytes = [IO.File]::ReadAllBytes($EntrySource)
+  $changed = $true
+  if ([IO.File]::Exists($entry)) {
+    $old = [IO.File]::ReadAllBytes($entry)
+    if ($old.Length -eq $bytes.Length) {
+      $changed = $false
+      for ($i = 0; $i -lt $old.Length; $i++) { if ($old[$i] -ne $bytes[$i]) { $changed = $true; break } }
+    }
+  }
+  if (-not $changed) { return }
+  $temp = Join-Path $StateRoot ('.entry.' + [guid]::NewGuid().ToString('N') + '.tmp')
+  $backup = Join-Path $StateRoot ('.entry.' + [guid]::NewGuid().ToString('N') + '.bak')
+  try {
+    [IO.File]::WriteAllBytes($temp, $bytes)
+    if ([IO.File]::Exists($entry)) {
+      # Windows PowerShell 5.1 turns a $null backup path into an empty string.
+      [IO.File]::Replace($temp, $entry, $backup)
+    } else {
+      [IO.File]::Move($temp, $entry)
+    }
+  } finally {
+    if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+  }
+}
+
+function Inspect {
+  $root = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $false)
+  if ($null -eq $root) { return @{ state = 'absent' } }
+  try {
+    if (-not (Same-Set (Value-Names $root) @('@', 'DSHNotifyOwnership', 'URL Protocol'))) { return @{ state = 'conflict' } }
+    if (-not (Same-Set (Subkey-Names $root) @('shell'))) { return @{ state = 'conflict' } }
+    $shell = $root.OpenSubKey('shell', $false)
+    if ($null -eq $shell -or (Value-Names $shell).Count -ne 0 -or -not (Same-Set (Subkey-Names $shell) @('open'))) { return @{ state = 'conflict' } }
+    $open = $shell.OpenSubKey('open', $false)
+    if ($null -eq $open -or (Value-Names $open).Count -ne 0 -or -not (Same-Set (Subkey-Names $open) @('command'))) { return @{ state = 'conflict' } }
+    $command = $open.OpenSubKey('command', $false)
+    if ($null -eq $command -or -not (Same-Set (Value-Names $command) @('@')) -or (Subkey-Names $command).Count -ne 0) { return @{ state = 'conflict' } }
+    $options = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+    if ($root.GetValueKind('') -ne [Microsoft.Win32.RegistryValueKind]::String -or
+        $root.GetValue('', $null, $options) -cne 'URL:DSH Notification Actions' -or
+        $root.GetValue('URL Protocol', $null, $options) -cne '' -or
+        $command.GetValueKind('') -ne [Microsoft.Win32.RegistryValueKind]::String) { return @{ state = 'conflict' } }
+    $raw = $root.GetValue('DSHNotifyOwnership', $null, $options)
+    if ($raw -isnot [string] -or $raw.Length -gt 2048) { return @{ state = 'conflict' } }
+    try { $meta = $raw | ConvertFrom-Json } catch { return @{ state = 'conflict' } }
+    if ($null -eq $meta -or $meta.schema -cne $schema -or $meta.command -isnot [string]) { return @{ state = 'conflict' } }
+    $installed = [string]$command.GetValue('', $null, $options)
+    if ($installed -cne $meta.command) { return @{ state = 'conflict' } }
+    return @{ state = 'owned'; command = $installed; generation = [string]$meta.generation; metadata = $meta }
+  } finally {
+    if ($null -ne $command) { $command.Close() }
+    if ($null -ne $open) { $open.Close() }
+    if ($null -ne $shell) { $shell.Close() }
+    $root.Close()
+  }
+}
+
+function Remove-Owned {
+  $configuration = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $true)
+  if ($null -eq $configuration) { return }
+  try {
+    foreach ($value in @('DSHNotifyOwnership', 'URL Protocol', '')) {
+      if ($configuration.GetValueNames() -contains $value) { $configuration.DeleteValue($value, $false) }
+    }
+    $shell = $configuration.OpenSubKey('shell', $true)
+    $open = $shell.OpenSubKey('open', $true)
+    $command = $open.OpenSubKey('command', $true)
+    $command.DeleteValue('', $false)
+    $command.Close()
+    $open.DeleteSubKey('command', $false)
+    $open.Close()
+    $shell.DeleteSubKey('open', $false)
+    $shell.Close()
+    $configuration.DeleteSubKey('shell', $false)
+  } finally {
+    $configuration.Close()
+  }
+  $parentPath = $RegistryPath.Substring(0, $RegistryPath.LastIndexOf('\'))
+  $leaf = $RegistryPath.Substring($RegistryPath.LastIndexOf('\') + 1)
+  $parent = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($parentPath, $true)
+  if ($null -ne $parent) {
+    try { $parent.DeleteSubKey($leaf, $false) } finally { $parent.Close() }
+  }
+}
+
+function Active-Heartbeat([string]$Only = '') {
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $dir = Join-Path $StateRoot 'generations'
+  foreach ($file in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) {
+    if ($file.Name -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$') { continue }
+    if ($Only.Length -gt 0 -and $file.BaseName -ine $Only) { continue }
+    if ($file.Length -gt 1024 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+    try { $beat = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
+    $pidValue = 0
+    if (-not [int]::TryParse([string]$beat.pid, [ref]$pidValue) -or $pidValue -le 0) { continue }
+    if ($beat.version -eq 1 -and $beat.generation -ieq $file.BaseName -and [double]$beat.expiresAt -gt $now -and [double]$beat.expiresAt -le ($now + 86400000)) { return $true }
+  }
+  return $false
+}
+
+try {
+  if ($RegistryPath -notmatch '^Software\\[A-Za-z0-9_.-]+(?:\\[A-Za-z0-9_.-]+)*$') { throw 'invalid registry path' }
+  if (-not [IO.Path]::IsPathRooted($StateRoot) -or -not [IO.Path]::IsPathRooted($EntrySource)) { throw 'paths must be absolute' }
+  if (-not [IO.Directory]::Exists($StateRoot)) { throw 'protocol state root is missing' }
+  foreach ($p in @($StateRoot, $EntrySource)) {
+    if ($p.IndexOfAny([char[]]"`"'%`r`n`0") -ge 0) { throw 'unsafe character in protocol path' }
+  }
+  if ((Get-Item -LiteralPath $StateRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'reparse root is not allowed' }
+
+  # A named-by-file Windows mutex: FileShare.None is released by the kernel on crash.
+  $lockPath = Join-Path $StateRoot 'registry.lock'
+  $deadline = [DateTime]::UtcNow.AddSeconds(8)
+  while ($true) {
+    try {
+      $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+      break
+    } catch [IO.IOException] {
+      if ([DateTime]::UtcNow -ge $deadline) { throw 'protocol transaction lock timed out' }
+      Start-Sleep -Milliseconds 30
+    }
+  }
+
+  $view = Inspect
+  if ($Action -eq 'status') {
+    $result.ok = $true
+    $result.state = $view.state
+    if ($view.state -eq 'owned') { $result.generation = $view.generation }
+    Emit-Result
+    exit 0
+  }
+  if ($Action -eq 'cleanup') {
+    if ($view.state -eq 'absent') { $result.ok = $true; $result.state = 'absent'; $result.reason = 'not-registered'; Emit-Result; exit 0 }
+    if ($view.state -ne 'owned') { $result.state = 'conflict'; $result.reason = 'foreign-or-modified'; Emit-Result; exit 0 }
+    if (Active-Heartbeat) { $result.state = 'busy'; $result.reason = 'active-owner'; Emit-Result; exit 0 }
+    Remove-Owned
+    $entry = Join-Path $StateRoot 'protocol-entry.ps1'
+    if ((Is-OwnedEntry $entry) -and -not ((Get-Item -LiteralPath $entry -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      [IO.File]::Delete($entry)
+    }
+    $result.ok = $true; $result.removed = $true; $result.state = 'absent'
+    Emit-Result
+    exit 0
+  }
+  if ($Generation -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$') { throw 'invalid generation' }
+
+  $pshomeExe = Join-Path $PSHOME 'powershell.exe'
+  if (-not [IO.File]::Exists($pshomeExe)) { throw 'system PowerShell path is missing' }
+  $entryPath = Join-Path $StateRoot 'protocol-entry.ps1'
+  $desiredCommand = '"' + $pshomeExe + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $entryPath + '" "%1"'
+
+  if ($Action -eq 'unregister') {
+    if ($view.state -eq 'absent') { $result.ok = $true; $result.state = 'absent'; $result.reason = 'not-registered'; Emit-Result; exit 0 }
+    if ($view.state -ne 'owned' -or $view.command -cne $desiredCommand -or $view.generation -ine $Generation) {
+      $result.state = 'conflict'; $result.reason = 'owner-or-content-mismatch'; Emit-Result; exit 0
+    }
+    Remove-Owned
+    $result.ok = $true; $result.removed = $true; $result.state = 'absent'
+    Emit-Result
+    exit 0
+  }
+
+  if ($Action -eq 'register') {
+    if ($view.state -eq 'conflict') { $result.state = 'conflict'; $result.reason = 'foreign-or-modified'; Emit-Result; exit 0 }
+    if ($view.state -eq 'owned' -and $view.command -cne $desiredCommand) { $result.state = 'conflict'; $result.reason = 'foreign-command'; Emit-Result; exit 0 }
+    # The registry lock serializes admission. A live different owner keeps its
+    # registration even when the contender happened to start with a lower UUID.
+    if ($view.state -eq 'owned' -and $view.generation -ine $Generation -and (Active-Heartbeat $view.generation)) {
+      $result.state = 'conflict'; $result.reason = 'active-other-owner'; Emit-Result; exit 0
+    }
+    Deploy-Entry
+    $meta = [ordered]@{ schema = $schema; generation = $Generation.ToLowerInvariant(); command = $desiredCommand } | ConvertTo-Json -Compress
+    # Write the ownership record last. A failed update leaves the previous exact owner recoverable.
+    $configuration = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $true)
+    $created = $false
+    try {
+      if ($null -eq $configuration) {
+        $configuration = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($RegistryPath)
+        $created = $true
+      }
+      $shell = $configuration.CreateSubKey('shell')
+      $open = $shell.CreateSubKey('open')
+      $command = $open.CreateSubKey('command')
+      $command.SetValue('', $desiredCommand, [Microsoft.Win32.RegistryValueKind]::String)
+      $command.Close(); $open.Close(); $shell.Close()
+      $configuration.SetValue('URL Protocol', '', [Microsoft.Win32.RegistryValueKind]::String)
+      $configuration.SetValue('', 'URL:DSH Notification Actions', [Microsoft.Win32.RegistryValueKind]::String)
+      $configuration.SetValue('DSHNotifyOwnership', $meta, [Microsoft.Win32.RegistryValueKind]::String)
+      $configuration.Close()
+    } catch {
+      if ($null -ne $configuration) { $configuration.Close() }
+      if ($created -and (Inspect).state -in @('absent', 'conflict')) {
+        try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegistryPath, $false) } catch { }
+      }
+      throw
+    }
+    $result.ok = $true; $result.state = 'owned'
+    Emit-Result
+    exit 0
+  }
+} catch {
+  $result.reason = $_.Exception.Message
+  Emit-Result
+  exit 1
+} finally {
+  if ($null -ne $lock) { $lock.Dispose() }
+}
