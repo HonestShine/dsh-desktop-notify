@@ -1,0 +1,485 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import {
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  PROTOCOL_VERSION, createNotificationAgent, isDirectEntry, notificationArgs,
+} from '../assets/macos-notification-agent.mjs'
+import { MacLifecycleController, locateTerminalNotifierApp } from '../lib/macos-lifecycle.js'
+import { MacServiceClient, ManagedMacNotifier, SERVICE_LABEL, launchAgentPlistPath, macStateRoot } from '../lib/macos-service.js'
+import { digestPayloadFiles, sha256 } from '../lib/lifecycle-core.js'
+
+const PACKAGE = '@honorshine/dsh-desktop-notify'
+
+test('managed agent recognizes its direct entry through the current-path link', async (t) => {
+  const h = await harness(t)
+  const source = fileURLToPath(new URL('../assets/macos-notification-agent.mjs', import.meta.url))
+  const realDirectory = path.join(h.root, 'real-assets')
+  mkdirSync(realDirectory)
+  const realEntry = path.join(realDirectory, 'macos-notification-agent.mjs')
+  cpSync(source, realEntry)
+  const linkedDirectory = path.join(h.root, 'linked-assets')
+  symlinkSync(realDirectory, linkedDirectory, process.platform === 'win32' ? 'junction' : 'dir')
+  assert.equal(isDirectEntry(path.join(linkedDirectory, 'macos-notification-agent.mjs'), realEntry), true)
+  assert.equal(isDirectEntry(realEntry, realEntry), true)
+  assert.equal(isDirectEntry(path.join(h.root, 'unrelated.mjs'), realEntry), false)
+})
+
+test('managed helper discovery supports the node-notifier 12 compact bundle and legacy layout', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-notifier-layout-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const modern = path.join(root, 'modern', 'node_modules', 'node-notifier')
+  const modernApp = path.join(modern, 'vendor', 'mac.noindex', 'terminal-notifier.app')
+  mkdirSync(modernApp, { recursive: true })
+  assert.equal(locateTerminalNotifierApp(path.join(modern, 'package.json')), modernApp)
+  const legacy = path.join(root, 'legacy', 'node-notifier')
+  const legacyApp = path.join(legacy, 'vendor', 'terminal-notifier.app')
+  mkdirSync(legacyApp, { recursive: true })
+  assert.equal(locateTerminalNotifierApp(path.join(legacy, 'package.json')), legacyApp)
+  mkdirSync(path.join(root, 'missing', 'vendor'), { recursive: true })
+  assert.equal(locateTerminalNotifierApp(path.join(root, 'missing', 'package.json')), undefined)
+})
+
+class FakeLaunchd {
+  loaded = false
+  active
+  calls = []
+  fail = new Set()
+  controller
+  deliveries = []
+
+  async stop() {
+    if (this.active) await this.active.close()
+    this.active = undefined
+    this.loaded = false
+  }
+
+  async start() {
+    const dir = this.controller.generationsPath && existsSync(this.controller.currentPath)
+      ? path.join(this.controller.generationsPath, path.basename(realpathSync.native(this.controller.currentPath)))
+      : undefined
+    if (dir === undefined) throw new Error('current generation missing')
+    const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+    this.active = await createNotificationAgent({
+      secret: readFileSync(path.join(this.controller.stateRoot, 'secret.key')),
+      generation: manifest.generation, stateRoot: this.controller.stateRoot,
+      deliver: async (payload) => { this.deliveries.push(payload); return { sent: true } },
+    })
+    this.loaded = true
+  }
+
+  run = async (args) => {
+    this.calls.push(args[0])
+    if (this.fail.has(args[0])) return { ok: false, code: 1, stderr: 'injected failure' }
+    if (args[0] === 'print') return this.loaded ? { ok: true, stdout: 'state = running' } : { ok: false, code: 113, stderr: 'Could not find service' }
+    if (args[0] === 'bootout') { if (!this.loaded) return { ok: false, code: 3, stderr: 'not loaded' }; await this.stop(); return { ok: true } }
+    if (args[0] === 'bootstrap') {
+      if (this.loaded || !existsSync(args[2])) return { ok: false, code: 1, stderr: 'bootstrap rejected' }
+      try { await this.start(); return { ok: true } } catch (error) { return { ok: false, code: 1, stderr: error.message } }
+    }
+    if (args[0] === 'kickstart') {
+      if (!this.loaded) return { ok: false, code: 3, stderr: 'not loaded' }
+      await this.stop()
+      try { await this.start(); return { ok: true } } catch (error) { return { ok: false, code: 1, stderr: error.message } }
+    }
+    return { ok: false, code: 2, stderr: 'unexpected launchctl command' }
+  }
+}
+
+function packageAt(root, profile, version, extra = {}) {
+  const dir = path.join(root, 'dsh-home', 'profiles', profile, 'node_modules', ...PACKAGE.split('/'))
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: PACKAGE, version, ...extra }))
+  return dir
+}
+
+async function harness(t, options = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-macos-lifecycle-'))
+  t.after(async () => { await launchd.stop(); rmSync(root, { recursive: true, force: true }) })
+  const env = { HOME: root, DSH_HOME: path.join(root, 'dsh-home') }
+  const stateRoot = macStateRoot(env)
+  const launchd = new FakeLaunchd()
+  mkdirSync(path.join(stateRoot, 'generations'), { recursive: true })
+  writeFileSync(path.join(stateRoot, 'secret.key'), randomBytes(32))
+  const events = []
+  const dsh = async (args) => {
+    events.push(args.join(':'))
+    const action = args.at(-2)
+    const profile = args[2]
+    const spec = args.at(-1)
+    const target = path.join(root, 'dsh-home', 'profiles', profile, 'node_modules', ...PACKAGE.split('/'))
+    if (action === 'add') {
+      if (dsh.failAdd > 0) { dsh.failAdd -= 1; return { ok: false, stderr: 'injected add failure' } }
+      let version = spec
+      if (existsSync(path.join(spec, 'package.json'))) version = JSON.parse(readFileSync(path.join(spec, 'package.json'), 'utf8')).version
+      if (existsSync(target)) rmSync(target, { recursive: true, force: true })
+      if (existsSync(path.join(spec, 'package.json'))) cpSync(spec, target, { recursive: true, dereference: false })
+      else {
+        mkdirSync(target, { recursive: true })
+        writeFileSync(path.join(target, 'package.json'), JSON.stringify({ name: PACKAGE, version }))
+      }
+      return { ok: true, stdout: '' }
+    }
+    if (action === 'remove') {
+      if (dsh.failRemove > 0) {
+        dsh.failRemove -= 1
+        if (existsSync(target)) rmSync(target, { recursive: true, force: true })
+        return { ok: false, stderr: 'injected remove failure after deleting package' }
+      }
+      if (existsSync(target)) rmSync(target, { recursive: true, force: true })
+      return { ok: true, stdout: '' }
+    }
+    return { ok: false, stderr: 'unexpected dsh arguments' }
+  }
+  dsh.failAdd = 0
+  dsh.failRemove = 0
+  const preparePayload = async (version) => {
+    const generation = randomUUID()
+    const staging = path.join(stateRoot, 'generations', `.stage-${generation}`)
+    const final = path.join(stateRoot, 'generations', generation)
+    mkdirSync(path.join(staging, 'runtime'), { recursive: true })
+    mkdirSync(path.join(staging, 'assets'), { recursive: true })
+    mkdirSync(path.join(staging, 'terminal-notifier.app', 'Contents', 'MacOS'), { recursive: true })
+    writeFileSync(path.join(staging, 'runtime', 'node'), 'test runtime')
+    writeFileSync(path.join(staging, 'assets', 'macos-notification-agent.mjs'), 'test agent')
+    writeFileSync(path.join(staging, 'terminal-notifier.app', 'Contents', 'MacOS', 'terminal-notifier'), 'test helper')
+    const manifest = { v: 1, protocol: 1, generation, version, createdAt: new Date().toISOString(), payloadSha256: digestPayloadFiles(staging) }
+    writeFileSync(path.join(staging, 'manifest.json'), JSON.stringify(manifest))
+    renameSync(staging, final)
+    return { generation, manifest }
+  }
+  const controller = new MacLifecycleController({
+    env, stateRoot, plistPath: launchAgentPlistPath(env), runner: launchd.run, dsh, preparePayload,
+    isHostRunning: async () => false, healthAttempts: 1, healthDelayMs: 0, retryDelayMs: 0,
+    pingTimeoutMs: 300, legacyAdapters: options.legacyAdapters ?? [],
+  })
+  launchd.controller = controller
+  t.after(async () => { await launchd.stop() })
+  return { root, env, stateRoot, controller, launchd, dsh, events, preparePayload }
+}
+
+function rawExchange(port, value) {
+  return new Promise((resolve, reject) => {
+    let data = ''
+    const socket = net.createConnection({ host: '127.0.0.1', port }, () => socket.write(`${JSON.stringify(value)}\n`))
+    socket.on('error', reject)
+    socket.on('data', (chunk) => { data += chunk })
+    socket.on('end', () => resolve(JSON.parse(data)))
+  })
+}
+
+function signedRequest(secret, overrides = {}) {
+  const value = { v: PROTOCOL_VERSION, id: randomUUID(), ts: Date.now(), nonce: randomBytes(16).toString('hex'), method: 'ping', payload: {}, ...overrides }
+  const digest = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
+  const text = `${value.v}\n${value.id}\n${value.ts}\n${value.nonce}\n${value.method}\n${digest(value.payload)}`
+  value.hmac = createHmac('sha256', secret).update(text).digest('hex')
+  return value
+}
+
+test('managed IPC authenticates requests and responses and rejects replay', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-agent-'))
+  const secret = randomBytes(32)
+  const delivered = []
+  const agent = await createNotificationAgent({
+    secret, generation: 'generation-test-1', stateRoot: root,
+    deliver: async (payload) => { delivered.push(payload); return { sent: true } },
+  })
+  writeFileSync(path.join(root, 'secret.key'), secret)
+  t.after(async () => { await agent.close(); rmSync(root, { recursive: true, force: true }) })
+  const client = new MacServiceClient({ stateRoot: root, timeoutMs: 1000 })
+  const ping = await client.ping()
+  assert.equal(ping.generation, 'generation-test-1')
+  assert.equal(ping.protocol, 1)
+  assert.equal((await client.notify({ title: '标题', message: '正文', group: 'a-1', sound: 'Glass', activate: 'com.example.app' })).sent, true)
+  assert.deepEqual(delivered[0], { method: 'notify', title: '标题', message: '正文', group: 'a-1', sound: 'Glass', activate: 'com.example.app' })
+
+  const valid = signedRequest(secret)
+  assert.equal((await rawExchange(agent.ready.port, valid)).ok, true)
+  const replay = await rawExchange(agent.ready.port, valid)
+  assert.equal(replay.ok, false)
+  assert.equal(replay.result.error, 'replayed-request')
+  const badMac = signedRequest(secret)
+  badMac.hmac = '0'.repeat(64)
+  assert.equal((await rawExchange(agent.ready.port, badMac)).result.error, 'unauthorized')
+  assert.equal((await rawExchange(agent.ready.port, signedRequest(secret, { ts: Date.now() - 60_000 }))).result.error, 'stale-request')
+  const badMethod = signedRequest(secret, { method: 'execute' })
+  assert.equal((await rawExchange(agent.ready.port, badMethod)).result.error, 'unsupported-method')
+  assert.equal(delivered.length, 1)
+})
+
+test('agent delivery uses fixed executable and rejects option injection', () => {
+  const binary = '/managed/terminal-notifier'
+  const command = notificationArgs({ method: 'notify', title: '--execute', message: '-group', group: 'desktop-1', sound: 'Glass', activate: 'com.example.dsh' }, binary)
+  assert.equal(command.executable, binary)
+  assert.deepEqual(command.args.slice(0, 4), ['-title', '--execute', '-message', '-group'])
+  assert.equal(command.args.includes('-execute'), false)
+  assert.throws(() => notificationArgs({ method: 'notify', title: 'x', message: 'y', sound: '$(touch /tmp/pwned)' }, binary), /invalid-sound/u)
+  assert.throws(() => notificationArgs({ method: 'notify', title: 'x', message: 'bad\0value' }, binary), /invalid-text/u)
+  assert.throws(() => notificationArgs({ method: 'notify', title: 'x', message: 'y', group: '../../x' }, binary), /invalid-group/u)
+  assert.throws(() => notificationArgs({ method: 'execute', command: '/bin/sh' }, binary), /unsupported-payload/u)
+})
+
+test('agent envelope owns the operation and an old instance cannot remove a newer ready record', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-agent-wrapper-'))
+  const secret = randomBytes(32)
+  const delivered = []
+  writeFileSync(path.join(root, 'secret.key'), secret)
+  const make = (generation) => createNotificationAgent({
+    secret, generation, stateRoot: root,
+    deliver: async (payload) => { delivered.push(payload); return { sent: true } },
+  })
+  const first = await make('generation-test-1')
+  const client = new MacServiceClient({ stateRoot: root, timeoutMs: 1000 })
+  const disguised = signedRequest(secret, {
+    method: 'notify', payload: { method: 'clear', title: '标题', message: '正文', group: 'wrapped-1' },
+  })
+  assert.equal((await rawExchange(first.ready.port, disguised)).ok, true)
+  assert.equal(delivered.length, 1)
+  assert.equal(delivered[0].method, 'notify')
+  assert.equal(delivered[0].group, 'wrapped-1')
+  assert.equal((await rawExchange(first.ready.port, signedRequest(secret, { method: 'notify', payload: [] }))).ok, false)
+  const second = await make('generation-test-2')
+  t.after(async () => {
+    await first.close()
+    await second.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const readyPath = path.join(root, 'run', 'ready.json')
+  await first.close()
+  assert.equal(JSON.parse(readFileSync(readyPath, 'utf8')).instance, second.ready.instance)
+  assert.equal((await client.ping()).instance, second.ready.instance)
+  await second.close()
+  assert.equal(existsSync(readyPath), false)
+})
+
+test('macOS lifecycle installs, serves notifications, updates by kickstart, repairs and uninstalls', async (t) => {
+  const h = await harness(t)
+  const c = h.controller
+  assert.equal((await c.status()).service.state, 'absent')
+  const installed = await c.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  assert.equal(installed.registration, 'managed-launch-agent')
+  const first = await c.status()
+  assert.equal(first.ok, true)
+  assert.equal(first.service.version, '1.0.0')
+  const plist = launchAgentPlistPath(h.env)
+  assert.equal(existsSync(plist), true)
+  assert.match(readFileSync(plist, 'utf8'), new RegExp(SERVICE_LABEL, 'u'))
+  assert.equal(readFileSync(plist, 'utf8').includes('secret.key'), false)
+  assert.equal(h.events.indexOf('plugin:--profile:work:add:1.0.0') < h.launchd.calls.indexOf('bootstrap'), true)
+
+  const client = new MacServiceClient({ stateRoot: h.stateRoot, timeoutMs: 1000 })
+  await client.notify({ title: '安全测试', message: '通知正文', group: 'test-1' })
+  assert.equal(h.launchd.deliveries.at(-1).title, '安全测试')
+  assert.equal((await c.repair({ profile: 'work' })).skipped, true)
+
+  await h.launchd.stop()
+  assert.equal((await c.status()).service.state, 'degraded')
+  assert.equal((await c.repair({ profile: 'work' })).repaired, true)
+  assert.equal((await c.status()).healthy, undefined)
+  assert.equal((await c.status()).ok, true)
+
+  const plistHash = sha256(readFileSync(plist))
+  const bootsBefore = h.launchd.calls.filter((name) => name === 'bootstrap').length
+  const updated = await c.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' })
+  assert.notEqual(updated.generation, installed.generation)
+  assert.equal(sha256(readFileSync(plist)), plistHash)
+  assert.equal(h.launchd.calls.filter((name) => name === 'bootstrap').length, bootsBefore)
+  assert.equal(h.launchd.calls.includes('kickstart'), true)
+  assert.equal((await c.status()).service.version, '2.0.0')
+
+  const removed = await c.uninstall({ profile: 'work' })
+  assert.equal(removed.attempts, 1)
+  assert.equal((await c.status()).service.state, 'absent')
+  assert.equal(existsSync(path.join(h.stateRoot, 'generations')), true)
+  assert.equal(readdirNames(path.join(h.stateRoot, 'generations')).length, 0)
+})
+
+test('custom notifier path keeps macOS notifications unavailable even while a service is healthy', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const blocked = new ManagedMacNotifier({
+    config: { macos: { customNotifierPath: '/tmp/custom-notifier', activateBundleId: '' } }, stateRoot: h.stateRoot,
+  })
+  const capabilities = await blocked.capabilities()
+  assert.equal(capabilities.available, false)
+  assert.equal(capabilities.macos.customPathValid, false)
+  assert.match(capabilities.error, /not used by the managed/u)
+  assert.equal((await blocked.show({ title: 'blocked', body: 'must not deliver' })).reason, 'error')
+  assert.equal(h.launchd.deliveries.length, 0)
+  const allowed = new ManagedMacNotifier({
+    config: { macos: { customNotifierPath: '', activateBundleId: '' } }, stateRoot: h.stateRoot,
+  })
+  assert.equal((await allowed.capabilities()).available, true)
+})
+
+function readdirNames(directory) {
+  return existsSync(directory) ? readdirSync(directory) : []
+}
+
+test('legacy registration is detected, corrected and restored if new installation fails', async (t) => {
+  let state = 'present'
+  const actions = []
+  const adapter = {
+    detect: async () => ({ state, label: 'old-method-1' }),
+    unregister: async () => { actions.push('legacy-unregister'); state = 'absent' },
+    verifyAbsent: async () => state === 'absent',
+    restore: async () => { actions.push('legacy-restore'); state = 'present' },
+    verifyRestored: async () => state === 'present',
+  }
+  const h = await harness(t, { legacyAdapters: [adapter] })
+  packageAt(h.root, 'work', '1.0.0')
+  h.launchd.fail.add('bootstrap')
+  await assert.rejects(h.controller.install('install', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' }), (error) => error.code === 'registration-not-confirmed')
+  assert.equal(state, 'present')
+  assert.deepEqual(actions, ['legacy-unregister', 'legacy-restore'])
+  assert.equal(JSON.parse(readFileSync(path.join(h.root, 'dsh-home', 'profiles', 'work', 'node_modules', ...PACKAGE.split('/'), 'package.json'), 'utf8')).version, '1.0.0')
+  assert.equal(existsSync(launchAgentPlistPath(h.env)), false)
+
+  h.launchd.fail.delete('bootstrap')
+  const installed = await h.controller.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' })
+  assert.equal(installed.corrected, true)
+  assert.equal(state, 'absent')
+  assert.equal((await h.controller.status()).service.version, '2.0.0')
+})
+
+test('uninstall retries up to three attempts and restores registration before retry', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  await h.controller.repair({ profile: 'work' })
+  h.dsh.failRemove = 1
+  const result = await h.controller.uninstall({ profile: 'work' })
+  assert.equal(result.attempts, 2)
+  assert.equal(h.dsh.failRemove, 0)
+  assert.equal(h.launchd.calls.filter((name) => name === 'bootout').length >= 2, true)
+  assert.equal((await h.controller.status()).service.state, 'absent')
+})
+
+test('exhausted uninstall restores previous state and reports exhausted error', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  await h.controller.repair({ profile: 'work' })
+  h.dsh.failRemove = 3
+  await assert.rejects(h.controller.uninstall({ profile: 'work' }), (error) => error.code === 'uninstall-exhausted' && error.detail.attempts === 3)
+  assert.equal(h.dsh.failRemove, 0)
+  const status = await h.controller.status()
+  assert.equal(status.ok, true)
+  assert.equal(status.service.version, '1.0.0')
+})
+
+test('failed rollback persists recovery-required and recover restores old state', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  await h.controller.repair({ profile: 'work' })
+  h.dsh.failRemove = 1
+  h.dsh.failAdd = 1
+  await assert.rejects(h.controller.uninstall({ profile: 'work' }), (error) => error.code === 'recovery-required')
+  assert.equal((await h.controller.status()).pendingTransaction.phase, 'recovery-required')
+  h.dsh.failRemove = 0
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.ok, true)
+  const status = await h.controller.status()
+  assert.equal(status.ok, true)
+  assert.equal(status.service.version, '1.0.0')
+})
+
+test('modified plist or generation is foreign and never removed by repair, update or uninstall', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  await h.controller.repair({ profile: 'work' })
+  const plist = launchAgentPlistPath(h.env)
+  writeFileSync(plist, `${readFileSync(plist, 'utf8')}\n<!-- untrusted -->`)
+  const before = sha256(readFileSync(plist))
+  await assert.rejects(h.controller.uninstall({ profile: 'work' }), (error) => error.code === 'foreign-registration')
+  await assert.rejects(h.controller.install('update', { profile: 'work', spec: '2.0.0' }), (error) => error.code === 'foreign-registration')
+  assert.equal(sha256(readFileSync(plist)), before)
+  assert.equal(h.launchd.loaded, true)
+  assert.equal((await h.controller.status()).service.state, 'foreign')
+})
+
+test('repair restores a missing owned plist and a failed repair leaves it absent with the old generation', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  const c = h.controller
+  const installed = await c.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const plist = launchAgentPlistPath(h.env)
+  await h.launchd.stop()
+  rmSync(plist)
+  const missing = await c.status()
+  assert.equal(missing.ok, false)
+  assert.equal(missing.service.state, 'degraded')
+
+  h.launchd.fail.add('bootstrap')
+  await assert.rejects(c.repair({ profile: 'work' }), (error) => error.code === 'registration-not-confirmed')
+  assert.equal(existsSync(plist), false)
+  assert.equal(h.launchd.loaded, false)
+  assert.equal(realpathSync.native(path.join(h.stateRoot, 'current')), path.join(h.stateRoot, 'generations', installed.generation))
+  assert.equal((await c.status()).service.state, 'degraded')
+
+  h.launchd.fail.delete('bootstrap')
+  const repaired = await c.repair({ profile: 'work' })
+  assert.equal(repaired.repaired, true)
+  assert.equal((await c.status()).ok, true)
+  assert.equal(existsSync(plist), true)
+})
+
+test('failed same-version update restores package files that differ from the installed rollback backup', async (t) => {
+  const h = await harness(t)
+  const target = packageAt(h.root, 'work', '1.0.0')
+  writeFileSync(path.join(target, 'original-only.txt'), 'previous package bytes')
+  h.launchd.fail.add('bootstrap')
+  await assert.rejects(h.controller.install('update', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' }), (error) => error.code === 'registration-not-confirmed')
+  assert.equal(readFileSync(path.join(target, 'original-only.txt'), 'utf8'), 'previous package bytes')
+  assert.equal(JSON.parse(readFileSync(path.join(target, 'package.json'), 'utf8')).version, '1.0.0')
+  assert.equal(h.launchd.loaded, false)
+  assert.equal(readdirNames(path.join(h.stateRoot, 'generations')).length, 0)
+})
+
+test('recover cleans up a prepared generation when no mutation was journaled and rejects unsafe generation ids', async (t) => {
+  const h = await harness(t)
+  const prepared = await h.preparePayload('1.0.0')
+  const transactions = path.join(h.stateRoot, 'transactions')
+  const journal = path.join(transactions, 'journal.json')
+  const tx = { id: randomUUID(), kind: 'install', phase: 'prepared', profile: 'work', steps: [], createdAt: new Date().toISOString(), activeGeneration: prepared.generation }
+  writeFileSync(journal, JSON.stringify(tx))
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.ok, true)
+  assert.equal(recovered.phase, 'rolled-back')
+  assert.equal(existsSync(path.join(h.stateRoot, 'generations', prepared.generation)), false)
+
+  const victim = path.join(h.stateRoot, 'do-not-remove')
+  mkdirSync(victim)
+  writeFileSync(path.join(victim, 'sentinel'), 'keep')
+  writeFileSync(journal, JSON.stringify({ ...tx, id: randomUUID(), phase: 'prepared', activeGeneration: path.relative(path.join(h.stateRoot, 'generations'), victim) }))
+  await assert.rejects(h.controller.recover(), (error) => error.code === 'journal-invalid')
+  assert.equal(readFileSync(path.join(victim, 'sentinel'), 'utf8'), 'keep')
+})
+
+test('recover removes a switched-in generation before registration leaves the fresh repair absent', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  const prepared = await h.preparePayload('1.0.0')
+  const generationDir = path.join(h.stateRoot, 'generations', prepared.generation)
+  symlinkSync(generationDir, h.controller.currentPath, process.platform === 'win32' ? 'junction' : 'dir')
+  assert.equal(realpathSync.native(h.controller.currentPath), generationDir)
+  const journal = path.join(h.stateRoot, 'transactions', 'journal.json')
+  const tx = {
+    id: randomUUID(), kind: 'repair', phase: 'prepared', profile: 'work', steps: [], createdAt: new Date().toISOString(),
+    activeGeneration: prepared.generation, registrationMutated: true,
+  }
+  writeFileSync(journal, JSON.stringify(tx))
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.ok, true)
+  assert.equal(recovered.phase, 'rolled-back')
+  assert.equal(existsSync(h.controller.currentPath), false)
+  assert.equal(existsSync(generationDir), false)
+  assert.equal((await h.controller.status()).service.state, 'absent')
+  const installed = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  assert.equal(installed.registration, 'managed-launch-agent')
+  assert.equal((await h.controller.status()).ok, true)
+})

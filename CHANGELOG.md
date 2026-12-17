@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [Unreleased]
+
+Preview changes on the macOS lifecycle branch; not published to npm or distributed as a release.
+
+### Added
+
+- **Managed macOS notification service**: notifications on macOS now go through an authenticated per-user LaunchAgent loopback service. The service pins its standalone Node runtime, message agent and `terminal-notifier.app` in a user-only state directory, validates fixed executable argv without a shell, bounds concurrent helper processes and fails closed when its generation or ownership is invalid. Plain package uninstall no longer silently launches an ephemeral notifier.
+- **macOS lifecycle controller**: `dsh-notify-lifecycle` now supports `install`, `update`, `repair`, `uninstall`, `status` and `recover` on macOS. It validates the plist, job ownership and generation hashes, uses checksummed backups and a write-ahead journal, restores the previous package and job on failure, bounds uninstall retries and refuses to overwrite or remove foreign or modified registrations. `macos.customNotifierPath` is deprecated on macOS and must be empty.
+
+### Fixed
+
+- **Stable entry through the current link**: the notification agent now recognizes its direct entry after resolving the `current` symlink, so the LaunchAgent starts instead of exiting without serving.
+- **Bundled helper discovery**: the lifecycle controller now locates both the compact `vendor/mac.noindex/terminal-notifier.app` bundle shipped by node-notifier 12 and the legacy `vendor/terminal-notifier.app` layout.
+- **Recovery after switching generations**: when registration still refers to the pre-install state, recovery now removes the `current` link before deleting the newly prepared generation, so a failed first repair does not leave a dangling link that blocks a fresh install.
+- **Unavailable custom notifier on macOS**: managed macOS notifications now consistently report `available: false` when `macos.customNotifierPath` is configured, even if an older managed service is healthy.
+
+### Verification
+
+- Automated contract tests exercise macOS install, update, repair, uninstall, rollback, recovery, stale-generation rejection and fake-`launchctl` behavior. These tests do not prove real macOS LaunchAgent loading, TCC notification permission, desktop delivery or recovery under a real `launchctl`; macOS remains unverified on a Mac host.
+
 ## [4.0.0-rc.1] - 2026-12-17
 
 Preview only: Windows notification action protocol security hardening, durable lifecycle management and crash recovery, validated against real DSH. This prerelease is not published to npm.

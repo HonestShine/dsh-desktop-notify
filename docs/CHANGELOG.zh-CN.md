@@ -7,6 +7,26 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+macOS 生命周期分支上的本地预览变更；不发布到 npm，也不作为正式版本分发。
+
+### 新增
+
+- **受管 macOS 通知服务**：macOS 通知改为经过认证的每用户 LaunchAgent 回环服务。服务把独立 Node 运行时、消息代理与 `terminal-notifier.app` 固定在仅当前用户可访问的状态目录，用固定参数映射执行 helper（不经过 shell），限制并发 helper 进程数，并在代际或归属无效时明确失败。直接卸载包后不会再静默启动临时 notifier。
+- **macOS 生命周期控制器**：`dsh-notify-lifecycle` 在 macOS 上支持 `install`、`update`、`repair`、`uninstall`、`status` 与 `recover`。控制器核对 plist、任务归属与代际哈希，使用带校验和的备份和预写日志，失败时还原旧包与原任务，限制卸载重试次数，并拒绝覆盖或删除外来、被修改的注册。macOS 上 `macos.customNotifierPath` 已弃用且必须留空。
+
+### 修复
+
+- **通过 current 链接启动的入口识别**：通知代理会先解析 `current` 符号链接再识别直接入口，使 LaunchAgent 能正常启动并提供服务，而不是未监听就退出。
+- **随依赖提供的 helper 定位**：生命周期控制器现在同时支持 node-notifier 12 的紧凑布局 `vendor/mac.noindex/terminal-notifier.app` 与旧版 `vendor/terminal-notifier.app`。
+- **切换代际后的恢复**：注册仍指向安装前状态时，恢复会先移除 `current` 链接再删除新准备的代际，避免首次修复失败后留下悬空链接、阻止重新安装。
+- **macOS 自定义通知路径不可用**：配置了 `macos.customNotifierPath` 时，受管 macOS 通知即使发现旧服务健康，也会始终报告 `available: false`。
+
+### 验证
+
+- 自动化契约测试覆盖 macOS 安装、更新、修复、卸载、回滚、恢复、过期代际拒绝及模拟 `launchctl` 行为。这些测试不能证明真实 macOS 上的 LaunchAgent 加载、TCC 通知权限、桌面投递或真实 `launchctl` 下的恢复；macOS 尚未在 Mac 主机实测。
+
 ## [4.0.0-rc.1] - 2026-12-17
 
 仅预览：Windows 通知动作协议安全加固、持久化生命周期管理与崩溃恢复，并在真实 DSH 中验证。此预发布版本不发布到 npm。

@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import { LifecycleController, LifecycleError, classifySnapshot, readInstalledPackage, defaultProfileRoot as profileRootFor } from '../lib/lifecycle.js'
+import { MacLifecycleController } from '../lib/macos-lifecycle.js'
 
 const VERSION = '4.0.0-rc.1'
 const USAGE = `dsh-notify-lifecycle ${VERSION}
 
-Manage the Windows notification protocol outside the DSH plugin package.
+Manage desktop notification registration outside the DSH plugin package.
+Windows uses the notification action protocol; macOS uses a managed per-user
+LaunchAgent. No lifecycle operation runs as an npm install script.
 Close the target DSH profile before install, update, uninstall or repair.
 
   dsh-notify-lifecycle install  --profile <name> --spec <package-dir-or-tarball>
@@ -53,12 +56,19 @@ async function main() {
     return
   }
   if (options.help || options.command === undefined || options.command === 'help' || options.command === '--help' || options.command === '-h') { print(USAGE, false); return }
-  const controller = new LifecycleController({
-    log: options.json ? () => {} : (event) => process.stderr.write(`[lifecycle] ${event.phase}${event.reason ? ` (${event.reason})` : ''}\n`),
-  })
+  const log = options.json ? () => {} : (event) => process.stderr.write(`[lifecycle] ${event.phase}${event.reason ? ` (${event.reason})` : ''}\n`)
+  const controller = process.platform === 'darwin' ? new MacLifecycleController({ log }) : new LifecycleController({ log })
   try {
     let result
-    if (options.command === 'status') {
+    if (options.command === 'status' && process.platform === 'darwin') {
+      const status = await controller.status()
+      if (options.profile) {
+        const installed = readInstalledPackage(profileRootFor(options.profile))
+        status.profile = options.profile
+        status.installed = installed === undefined ? null : { version: installed.version, sha256: installed.sha256 }
+      }
+      result = status
+    } else if (options.command === 'status') {
       const status = controller.status()
       if (options.profile) {
         const installed = readInstalledPackage(profileRootFor(options.profile))
