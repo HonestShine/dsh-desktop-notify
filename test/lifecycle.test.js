@@ -42,6 +42,7 @@ async function harness(t, overrides = {}) {
   const dsh = async (args) => {
     dshCalls.push(args)
     const action = args[3]
+    if (typeof behavior.onDsh === 'function') await behavior.onDsh(args)
     if (action === 'remove') {
       const count = dshCalls.filter((call) => call[3] === 'remove').length
       if (behavior.postFailure === true) return { ok: true, stdout: 'pretended' }
@@ -124,7 +125,7 @@ test('native snapshot is exact, hash-fenced and restorable', async (t) => {
 
 test('fresh install registers only after the package operation', async (t) => {
   const h = await harness(t)
-  const result = await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.2' })
+  const result = await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.3' })
   assert.equal(result.ok, true)
   assert.equal(result.registration, 'owned')
   assert.equal(result.corrected, false)
@@ -141,7 +142,7 @@ test('legacy install retires the exact old registration before replacement', asy
   const before = await h.controller.native({ action: 'snapshot' })
   assert.equal(before.state, 'legacy')
   assert.equal(classifySnapshot(before, { stateRoot: h.stateRoot, installedDir: h.installedDir }).kind, 'legacy')
-  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.2' })
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.3' })
   assert.equal(result.corrected, true)
   assert.equal(result.registration, 'owned')
   const after = await h.controller.native({ action: 'snapshot' })
@@ -168,9 +169,9 @@ test('foreign registrations and legacy commands from other installations are unt
 
 test('update with the same modern registration skips correction and hands off ownership', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.2' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.3' })
   h.calls.length = 0
-  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.2' })
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.3' })
   assert.equal(result.skipped, true)
   assert.equal(result.corrected, false)
   assert.equal(h.calls.some((call) => call.action === 'remove-snapshot'), false)
@@ -217,7 +218,7 @@ test('three removed-but-unverified uninstalls stop and leave the original workin
   h.behavior.failAllRemove = true
   await assert.rejects(h.controller.uninstall({ profile: 'desktop' }), (error) => error.code === 'uninstall-exhausted' && error.detail.attempts === 3 && error.detail.restored === true)
   assert.equal((await h.controller.native({ action: 'snapshot' })).hash, before.hash)
-  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '0.3.3-rc.2')
+  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '0.3.3-rc.3')
   assert.equal(h.dshCalls.filter((call) => call[3] === 'remove').length, 3)
   assert.equal(h.dshCalls.filter((call) => call[3] === 'add').length, 3)
 })
@@ -241,4 +242,87 @@ test('busy controller and live DSH refusal do not mutate package or registry', a
   assert.equal(h.dshCalls.length, 0)
   h.behavior.hostRunning = false
   await assert.rejects(h.controller.uninstall({ profile: 'bad/profile' }), (error) => error.code === 'invalid-profile')
+})
+
+test('recover rolls back a fresh install interrupted after DSH added the package', async (t) => {
+  const h = await harness(t)
+  let interrupted
+  h.behavior.onDsh = async (args) => {
+    if (args[3] === 'add') interrupted = readFileSync(path.join(h.storeRoot, 'journal.json'))
+  }
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR })
+  assert.equal(JSON.parse(interrupted).phase, 'installing')
+  // Crash after DSH installed the package but before the controller recorded
+  // confirmation and registered the handler.
+  const registered = await h.controller.native({ action: 'snapshot' })
+  await h.controller.native({ action: 'remove-snapshot', expectedHash: registered.hash })
+  writeFileSync(path.join(h.storeRoot, 'journal.json'), interrupted)
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.recovered, true)
+  assert.equal(recovered.phase, 'rolled-back')
+  assert.equal(recovered.recovery, 'restored-pre-install')
+  assert.equal(existsSync(h.installedDir), false)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'absent')
+})
+
+test('recover restores the previous package and legacy registration after an interrupted update', async (t) => {
+  const h = await harness(t)
+  h.createLegacy()
+  const previous = await h.controller.native({ action: 'snapshot' })
+  let interrupted
+  h.behavior.onDsh = async (args) => {
+    if (args[3] === 'add' && interrupted === undefined) interrupted = readFileSync(path.join(h.storeRoot, 'journal.json'))
+  }
+  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.3' })
+  assert.equal(updated.corrected, true)
+  assert.equal(JSON.parse(interrupted).phase, 'installing')
+  // Recreate the crash window: new package and owned handler exist, old
+  // registration metadata is absent, and the durable journal is still active.
+  writeFileSync(path.join(h.storeRoot, 'journal.json'), interrupted)
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.recovered, true)
+  assert.equal(recovered.phase, 'rolled-back')
+  assert.equal((await h.controller.native({ action: 'snapshot' })).hash, previous.hash)
+  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '0.3.2')
+})
+
+test('recover restores previous contents after an interrupted same-version update', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR })
+  const installedAsset = path.join(h.installedDir, 'assets', 'notify.wav')
+  const previousBytes = Buffer.concat([readFileSync(installedAsset), Buffer.from('previous build')])
+  writeFileSync(installedAsset, previousBytes)
+  let interrupted
+  h.behavior.onDsh = async (args) => {
+    if (args[3] === 'add' && interrupted === undefined) interrupted = readFileSync(path.join(h.storeRoot, 'journal.json'))
+  }
+  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.3' })
+  assert.equal(updated.skipped, true)
+  assert.notDeepEqual(readFileSync(installedAsset), previousBytes)
+  // The manifest version did not change, but the package contents did.
+  writeFileSync(path.join(h.storeRoot, 'journal.json'), interrupted)
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.recovered, true)
+  assert.equal(recovered.phase, 'rolled-back')
+  assert.deepEqual(readFileSync(installedAsset), previousBytes)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'owned')
+})
+
+test('recover restores package and registration after an interrupted uninstall', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR })
+  const previous = await h.controller.native({ action: 'snapshot' })
+  let interrupted
+  h.behavior.onDsh = async (args) => {
+    if (args[3] === 'remove' && interrupted === undefined) interrupted = readFileSync(path.join(h.storeRoot, 'journal.json'))
+  }
+  await h.controller.uninstall({ profile: 'desktop' })
+  assert.notEqual(JSON.parse(interrupted).phase, 'uninstalled')
+  writeFileSync(path.join(h.storeRoot, 'journal.json'), interrupted)
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.recovered, true)
+  assert.equal(recovered.phase, 'failed-restored')
+  assert.equal(recovered.recovery, 'restored-pre-uninstall')
+  assert.equal((await h.controller.native({ action: 'snapshot' })).hash, previous.hash)
+  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '0.3.3-rc.3')
 })

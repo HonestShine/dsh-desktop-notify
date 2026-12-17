@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [0.3.3-rc.3] - 2026-12-17
+
+Preview only: durable crash-recovery hardening and real-DSH lifecycle validation. This prerelease is not published to npm.
+
+### Fixed
+
+- **Interrupted fresh-install recovery**: `recover` now removes a package that DSH installed before the controller could persist its read-back, instead of reporting rollback while leaving the new package behind.
+- **Interrupted update recovery**: an owned handler created by the controller is no longer mistaken for a foreign registration. Recovery removes that exact handler, verifies the saved registration backup checksum, compares the installed package tree with the saved previous package (including same-version rebuilds), restores both sides, and reports the read-back failure if the previous package is not restored.
+- **Recovery result reporting**: successful install and uninstall recovery results now include the `recovery` disposition already stored in the journal.
+
+### Added
+
+- **Crash-window native tests**: injected crashes during fresh install, legacy-handler update, same-version update and uninstall verify that `recover` restores both package and registration, or leaves the original absent for a fresh install (67 automated and native lifecycle tests total).
+
 ## [0.3.3-rc.2] - 2026-12-17
 
 Preview only: verified Windows protocol lifecycle and real-host validation. This prerelease is not published to npm.

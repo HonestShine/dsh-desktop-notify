@@ -132,16 +132,16 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ### Notes
 
-- **Windows protocol lifecycle (0.3.3-rc.2 preview)**: close DSH, then install, update, repair or uninstall the notification service as one transaction:
+- **Windows protocol lifecycle (0.3.3-rc.3 preview)**: close DSH, then install, update, repair or uninstall the notification service as one transaction:
 
 ```powershell
 # Run from an extracted checkout; the command is also installed as dsh-notify-lifecycle.
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-0.3.3-rc.2.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-0.3.3-rc.3.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
 
-The controller refuses to run while DSH is running. It registers only after the package is installed and verifies the exact owned registration; a failed install rolls back. Uninstall removes the package through `dsh plugin`, verifies that the package is gone, and only then removes the exact registration it owns. A failed step restores the previous package and registration before retrying, for at most three attempts; an unrecognized or foreign registration is never overwritten or removed. Plain `dsh plugin add/remove` does not provide this cross-package transaction.
+The controller refuses to run while DSH is running. It registers only after the package is installed and verifies the exact owned registration; a failed install rolls back. Uninstall removes the package through `dsh plugin`, verifies that the package is gone, and only then removes the exact registration it owns. A failed step restores the previous package and registration before retrying, for at most three attempts; an unrecognized or foreign registration is never overwritten or removed. If the process is terminated mid-transaction, close DSH and run `node bin/dsh-notify-lifecycle.js recover` before retrying; it uses the durable journal to withdraw an unfinished fresh install or restore the saved previous package and registration, while refusing a foreign or modified registration. Plain `dsh plugin add/remove` does not provide this cross-package transaction.
 - The commands above use the `web` profile (the one `dsh web` boots). The desktop (Electron) `desktop` profile is managed by the application itself; the CLI rejects `--profile desktop`, so use the app's built-in `plugin_manager` to install the same directory or tarball.
 - **Notification service lifecycle**: while running, the plugin acquires a heartbeat-backed generation, deploys the stable entry to `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1`, and only then registers `HKCU\Software\Classes\dshnotify`. Registration is serialized and refuses to overwrite a live different owner or a foreign/modified key. Disable first removes its generation lease, then asks the native broker to delete only the exact owned registry topology for that generation; modified or newer registrations are left untouched. Expired leases from crashed processes can be taken over.
 - Do not remove the package with plain `dsh plugin remove` while DSH is stopped: it bypasses the lifecycle controller and leaves the externally registered protocol behind. Use `dsh-notify-lifecycle uninstall`; direct `dsh plugin add/remove` is only appropriate on other platforms or when deliberately installing a fresh copy without the controller.
@@ -281,7 +281,7 @@ The bell icon, idle-away detection and session-title body are interactions inspi
 
 - Version history: [CHANGELOG.md](CHANGELOG.md) (English). Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 - Releases: GitHub Releases (since `v0.1.0`); the package is also published to npm as `@honorshine/dsh-desktop-notify`.
-- Prereleases (`-rc.N`) are local preview artifacts only and are never published to npm; npm receives stable versions only. Windows `0.3.3-rc.1` is superseded by `0.3.3-rc.2` and should not be used.
+- Prereleases (`-rc.N`) are local preview artifacts only and are never published to npm; npm receives stable versions only. Windows `0.3.3-rc.1` is superseded by `0.3.3-rc.3` and should not be used.
 
 ## Documentation
 
