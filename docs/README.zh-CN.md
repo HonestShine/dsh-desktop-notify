@@ -41,7 +41,7 @@ DeepSeek Harness 桌面端仅提供 Windows 与 macOS 安装包，本插件只�
 | 通知身份 | `DeepSeek Harness`（自动复用安装包快捷方式）+ 应用图标 | terminal-notifier（系统限制） |
 | 交互提示音 | 支持（`SoundPlayer` 播放内置/自定义 .wav） | `afplay` |
 
-> macOS 上通知会显示为 **terminal-notifier**，不是 DeepSeek Harness。这是 node-notifier/terminal-notifier 3 的已知限制（无法设置 sender/图标）。按钮、声音与点击回传均正常。能解析到宿主 bundle id 时，点击通知会激活 DSH；设置页会显示检测到的 id，并允许覆盖。若需要完全品牌化，可自行构建 terminal-notifier（`make icon ICON=... APP_NAME=...`），并在设置页「高级 → macOS 定制 notifier 路径」中填写。
+> macOS 上通知会显示为 **terminal-notifier**，不是 DeepSeek Harness。这是 node-notifier/terminal-notifier 3 的已知限制（无法设置 sender/图标）。能解析到宿主 bundle id 时，点击通知会激活 DSH；设置页会显示检测到的 id，并允许覆盖。受管通知服务使用固定版本的 helper 副本，macOS 不支持 `macos.customNotifierPath`；该值非空时通知服务会报告不可用，清空后才能恢复。
 
 ## DSH 兼容性
 
@@ -131,19 +131,19 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ### 说明
 
-- **Windows 协议生命周期（4.0.0-rc.1 预览）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为带校验和回滚的事务执行：
+- **外部生命周期控制器（Windows 与 macOS 预览）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为可恢复的事务执行：
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.0-rc.1.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.0-rc.2.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
 
-控制器检测到 DSH 仍在运行会拒绝操作。它先确认包已安装，再注册协议并核对完整的拥有拓扑；失败则回滚。卸载先核对精确拥有的注册并备份，再调用 `dsh plugin` 移除包，确认包确实消失后才删除该注册。任何一步失败都会恢复原来的包与注册后重试，最多三次；外来、被修改或无法验证的注册不会被覆盖或删除。若进程在事务中途被终止，请关闭 DSH 后先运行 `node bin/dsh-notify-lifecycle.js recover` 再重试；它会依据持久化日志撤销未完成的首次安装，或还原保存的旧包与原注册，同时拒绝处理外来或被修改的注册。必须使用该控制器卸载，不要在 DSH 停止时直接运行 `dsh plugin remove`：那不会执行包内清理，会遗留外部协议注册。普通 `dsh plugin add/remove` 不提供这套跨包事务。
+控制器检测到 DSH 仍在运行会拒绝操作。Windows 上它安装包、注册自己拥有的 `dshnotify:` 协议并核对完整拓扑；macOS 上它注册每用户通知 LaunchAgent：控制器把独立 Node 运行时、消息代理和随依赖提供的 `terminal-notifier.app` 固定到自己的状态目录，再通过 `launchctl` 加载任务。macOS 运行时必须是独立的 Node.js 22+ 可执行文件；如果 DSH 本身运行在 Electron 上，请在调用控制器前用 `DSH_NOTIFY_NODE` 指向该可执行文件。Electron 应用二进制不能复制为后台服务运行时。每次安装、更新、修复和卸载都会在改变状态前保存带校验和的备份并写入预写日志。macOS 更新和修复会核对 plist 内容、文件归属与代际哈希，切换活动代际，按需重启受管任务，并要求精确匹配的新代返回经过认证的健康响应。卸载先注销并验证不存在，再调用 `dsh plugin` 移除包并确认两侧均已消失。任何一步失败都会恢复原来的包与注册；卸载最多尝试三次，每次重试前恢复先前可用的安装。外来、被修改或归属不明的注册不会被覆盖或删除。若进程在事务中途被终止，请关闭 DSH 后先运行 `node bin/dsh-notify-lifecycle.js recover` 再重试。普通 `dsh plugin add/remove` 不提供这套跨包事务。
 - 上面命令里的 profile 是 `web`（`dsh web` 用的 profile）。桌面端（Electron）的 `desktop` profile 由应用自己管理，CLI 会拒绝 `--profile desktop`，请改用桌面端内置的 `plugin_manager` 安装同一目录或 tarball。
 - **通知服务生命周期**：启用时先取得带心跳的 generation 租约，再向 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1` 部署带所有权标记的稳定入口，成功后才注册 `HKCU\Software\Classes\dshnotify`。原生事务锁串行化注册，拒绝覆盖其他存活所有者或外来/被修改的键。禁用或卸载先撤下自己的租约，再仅删除与当前 generation 及完整拥有拓扑精确匹配的注册；修改过或属于新实例的注册绝不误删。崩溃进程的租约过期后可由新实例接管。
-- Windows 卸载请用上面的 `dsh-notify-lifecycle uninstall`，不要只执行 `dsh plugin --profile web remove`。
+- Windows 与 macOS 卸载都请用上面的 `dsh-notify-lifecycle uninstall`，不要只执行 `dsh plugin --profile web remove`：这会绕过外部控制器，在 Windows 留下协议注册，或在 macOS 留下 LaunchAgent。
 - 插件写入 profile，影响该 profile 的所有会话；禁用/卸载后恢复原生行为。
 - 首次安装后若设置页没有立即出现，重启 `dsh web` 再 F5 刷新。
 
@@ -206,7 +206,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 | `attention.file` | `""` | 自定义交互提示音的绝对路径 |
 | `windows.appId` | `""` | 可选：手工指定 Windows AppUserModelID；留空自动读取已注册的 `DeepSeek Harness.lnk` |
 | `windows.duration` | `long` | Windows toast 展示时长（`short` / `long`）；Windows 对带按钮的 toast 可能忽略该值 |
-| `macos.customNotifierPath` | `""` | 可选定制 terminal-notifier |
+| `macos.customNotifierPath` | `""` | macOS 已弃用；必须留空，受管服务只使用固定版本的 helper |
 | `macos.activateBundleId` | `""` | 传给 `terminal-notifier -activate` 的 bundle id；留空自动检测宿主 `.app` |
 | `presence.staleSeconds` | `120` | 客户端在场状态过期时间 |
 | `presence.idleSeconds` | `180` | 前台但无输入超过该秒数按离开处理；0 关闭 |
@@ -228,11 +228,15 @@ node bin/dsh-notify-lifecycle.js status --profile web
 - 首次通知会请求系统权限；在 **系统设置 → 通知 → terminal-notifier** 中允许。
 - 通知身份是 terminal-notifier（见上）。
 - 点击激活使用从宿主 `.app` 的 `Contents/Info.plist` 读取的 bundle id；仅当自动检测不正确时才需要设置 `macos.activateBundleId`。
-- 自定义 notifier 路径必须是可执行的 terminal-notifier。
+- 通知通过标签为 `com.honorshine.dsh-desktop-notify.notification-service` 的每用户 LaunchAgent 投递。只能通过 `dsh-notify-lifecycle` 注册、修复、查询状态或注销；直接移除插件包会留下失效任务。
+- 服务把固定版本的运行时、helper 与仅当前用户可读的凭据保存在 `~/Library/Application Support/dsh-desktop-notify/lifecycle/v2`；它不从可替换的插件包加载可执行文件。服务缺失、不健康、未注册或活动代不匹配时通知会明确失败，不静默启动临时 terminal-notifier 进程。
+- macOS 受管服务不支持 `macos.customNotifierPath`；要使用通知必须清空该设置。
+- 本次预览的 macOS LaunchAgent 路径、通知权限、真实桌面投递及真实 `launchctl` 下的恢复仅通过代码与模拟控制器契约测试核对，尚未在 Mac 主机实际执行。Windows 仍是本机实际验证的原生平台。
 
 ## 架构
 
-- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/notifier.js`（node-notifier / terminal-notifier）与 `lib/macos.js`（bundle id 检测），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音只在对应提醒未被事件开关或前台规则抑制时播放。
+- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/macos-service.js`（向 `assets/macos-notification-agent.mjs` 发送认证后的回环请求）与 `lib/macos.js`（bundle id 检测），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音只在对应提醒未被事件开关或前台规则抑制时播放。
+- **通知服务**（`assets/macos-notification-agent.mjs`）：每用户代理只在临时回环端口接受有大小限制、带时间戳和 HMAC 认证、随机标识仅可使用一次的请求。它把经校验的通知载荷映射到固定可执行文件和参数，不经过 shell，也不接受调用方选择的标志；并发 helper 进程有上限，关闭时只删除自己的就绪记录。密钥是仅当前用户可读的 32 字节随机文件。注册由控制器（`lib/macos-lifecycle.js`）独占管理；观察端和插件不会直接调用 `launchctl` 或修改 plist。
 - **Client 插件**（`client.js`）：始终上报窗口焦点、空闲时间与 locale；在 `settings.section` 注册配置页，通过 `ctx.configForms.get('desktop-notify')` 读写 Host 配置，通过同源 `/desktop-notify/*` 路由做测试、试听、状态查询、诊断与 Windows 协议修复；0.2.2+ 注册原生 `settings.section.icon`，0.2.0/0.2.1 用 DOM 补丁（`data-shortcut-modal="settings"` + 标签 `<span>`），失败时保留外壳默认齿轮。
 - **HTTP 路由**：`/desktop-notify/status|health|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`，全部经过 `ctx.connection.requestRejection(req)` 鉴权，JSON body 上限 16 KiB。
 - **Windows 行动作**：`assets/winrt-toast.ps1` 显示 toast；点击 `<action activationType="protocol" arguments="dshnotify:?token=<generation>.<token>&decision=...">` 调用稳定入口。入口仅接受规范 UUID 和已注册 generation 的有界动作标识，在该 generation 的私有收件箱创建单个新的有界意图文件，不执行也不解码 URI 数据。所属通知器只接受当前待处理按钮的第一次认领，消费后即删除；重放、过期 generation、超时与未知 token 均被忽略。

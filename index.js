@@ -7,6 +7,7 @@ import { Diagnostics } from './lib/diagnostics.js'
 import { evaluateHealth } from './lib/health.js'
 import { formatApproval, formatError, formatPtcQuestion, formatQuestion, formatTurnEnd, labelsFor, parseToolArguments, resolveLocale } from './lib/messages.js'
 import { Notifier, sanitizeActions } from './lib/notifier.js'
+import { ManagedMacNotifier } from './lib/macos-service.js'
 import { Presence } from './lib/presence.js'
 import { installRoutes } from './lib/routes.js'
 import { isRootSession } from './lib/session.js'
@@ -72,7 +73,12 @@ export default class DesktopNotifyService extends Service {
           enabled: this.config.enabled,
           logger: (message) => this.log(message, 'warn'),
         })
-      : new Notifier({
+      : process.platform === 'darwin'
+        ? new ManagedMacNotifier({
+            config: this.config,
+            logger: (message) => this.log(message, 'warn'),
+          })
+        : new Notifier({
           platform: process.platform,
           config: this.config,
           logger: (message) => this.log(message, 'warn'),
