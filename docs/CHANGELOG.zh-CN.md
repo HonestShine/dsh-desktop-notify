@@ -7,7 +7,7 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [0.3.3-rc.1] - 2026-12-17
+## [4.0.0-rc.1] - 2026-12-17
 
 仅预览：Windows 通知动作协议安全加固、持久化生命周期管理与崩溃恢复，并在真实 DSH 中验证。此预发布版本不发布到 npm。
 

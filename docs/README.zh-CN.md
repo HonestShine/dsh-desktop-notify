@@ -131,11 +131,11 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ### 说明
 
-- **Windows 协议生命周期（0.3.3-rc.1 预览）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为带校验和回滚的事务执行：
+- **Windows 协议生命周期（4.0.0-rc.1 预览）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为带校验和回滚的事务执行：
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-0.3.3-rc.1.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.0-rc.1.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```

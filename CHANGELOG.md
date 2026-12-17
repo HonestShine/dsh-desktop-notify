@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
-## [0.3.3-rc.1] - 2026-12-17
+## [4.0.0-rc.1] - 2026-12-17
 
 Preview only: Windows notification action protocol security hardening, durable lifecycle management and crash recovery, validated against real DSH. This prerelease is not published to npm.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { LifecycleController, LifecycleError, classifySnapshot, readInstalledPackage, defaultProfileRoot as profileRootFor } from '../lib/lifecycle.js'
 
-const VERSION = '0.3.3-rc.1'
+const VERSION = '4.0.0-rc.1'
 const USAGE = `dsh-notify-lifecycle ${VERSION}
 
 Manage the Windows notification protocol outside the DSH plugin package.
