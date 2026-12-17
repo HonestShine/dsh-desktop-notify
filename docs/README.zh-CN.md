@@ -280,7 +280,7 @@ node scripts/make-chime.mjs        # 重新生成 assets/notify.wav 与 assets/a
 
 - 版本历史：中文翻译见 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)，英文主文档见 [CHANGELOG.md](../CHANGELOG.md)。
 - 发布包：GitHub Releases（`v0.1.0` 起）；同时发布到 npm：`@honorshine/dsh-desktop-notify`。
-- 预览版本（`-rc.N`）只生成本地预览包，不发布到 npm；npm 只接收正式版本。Windows 的 `0.3.3-rc.1` 已由 `0.3.3-rc.3` 取代，不建议使用。
+- 预览版本（`-rc.N`）仅通过 GitHub 预发布版（prerelease）分发预览包，不发布到 npm；npm 只接收正式版本。Windows 的 `0.3.3-rc.1` 已由 `0.3.3-rc.3` 取代，不建议使用。
 
 ## 文档
 

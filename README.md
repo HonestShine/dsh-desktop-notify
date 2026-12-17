@@ -281,7 +281,7 @@ The bell icon, idle-away detection and session-title body are interactions inspi
 
 - Version history: [CHANGELOG.md](CHANGELOG.md) (English). Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 - Releases: GitHub Releases (since `v0.1.0`); the package is also published to npm as `@honorshine/dsh-desktop-notify`.
-- Prereleases (`-rc.N`) are local preview artifacts only and are never published to npm; npm receives stable versions only. Windows `0.3.3-rc.1` is superseded by `0.3.3-rc.3` and should not be used.
+- Prereleases (`-rc.N`) are distributed only as GitHub prereleases with preview artifacts and are never published to npm; npm receives stable versions only. Windows `0.3.3-rc.1` is superseded by `0.3.3-rc.3` and should not be used.
 
 ## Documentation
 
