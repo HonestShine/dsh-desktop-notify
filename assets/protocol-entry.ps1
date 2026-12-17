@@ -27,30 +27,35 @@ try {
   $leaseInfo = Get-Item -LiteralPath $leases -Force -ErrorAction Stop
   if (($leaseInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or -not $leaseInfo.PSIsContainer) { exit 7 }
 
-  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   $winner = ''
-  $bestClaim = [double]::MaxValue
-  foreach ($file in @(Get-ChildItem -LiteralPath $leases -File -ErrorAction SilentlyContinue)) {
-    if ($file.Name -notmatch '^([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$') { continue }
-    $name = $Matches[1]
-    if ($file.Length -gt 1024 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-    try { $beat = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
-    if ($null -eq $beat -or $beat.version -ne 1 -or [string]$beat.generation -ine $name) { continue }
-    $expires = 0.0
-    if (-not [double]::TryParse([string]$beat.expiresAt, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$expires)) { continue }
-    $pidValue = 0
-    if (-not [int]::TryParse([string]$beat.pid, [ref]$pidValue) -or $pidValue -le 0) { continue }
-    if ($expires -le $now -or $expires -gt ($now + 86400000)) { continue }
-    $claimed = 0.0
-    if ($null -ne $beat.claimedAt) {
-      if (-not [double]::TryParse([string]$beat.claimedAt, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$claimed)) { continue }
-      if ($claimed -lt 0 -or $claimed -gt ($now + 60000)) { continue }
-    }
-    # First admitted claimant keeps ownership across heartbeats. A newly
-    # started process cannot steal routing merely by drawing a smaller UUID.
-    if ($claimed -lt $bestClaim -or ($claimed -eq $bestClaim -and ($winner.Length -eq 0 -or [string]::CompareOrdinal($name, $winner) -lt 0))) {
-      $winner = $name
-      $bestClaim = $claimed
+  # A live owner replaces its heartbeat by rename. Windows can briefly expose
+  # neither name to a concurrent reader, so retry only that transient miss.
+  for ($attempt = 0; $attempt -lt 3 -and $winner.Length -eq 0; $attempt++) {
+    if ($attempt -gt 0) { Start-Sleep -Milliseconds 15 }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $bestClaim = [double]::MaxValue
+    foreach ($file in @(Get-ChildItem -LiteralPath $leases -File -ErrorAction SilentlyContinue)) {
+      if ($file.Name -notmatch '^([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$') { continue }
+      $name = $Matches[1]
+      if ($file.Length -gt 1024 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+      try { $beat = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
+      if ($null -eq $beat -or $beat.version -ne 1 -or [string]$beat.generation -ine $name) { continue }
+      $expires = 0.0
+      if (-not [double]::TryParse([string]$beat.expiresAt, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$expires)) { continue }
+      $pidValue = 0
+      if (-not [int]::TryParse([string]$beat.pid, [ref]$pidValue) -or $pidValue -le 0) { continue }
+      if ($expires -le $now -or $expires -gt ($now + 86400000)) { continue }
+      $claimed = 0.0
+      if ($null -ne $beat.claimedAt) {
+        if (-not [double]::TryParse([string]$beat.claimedAt, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$claimed)) { continue }
+        if ($claimed -lt 0 -or $claimed -gt ($now + 60000)) { continue }
+      }
+      # First admitted claimant keeps ownership across heartbeats. A newly
+      # started process cannot steal routing merely by drawing a smaller UUID.
+      if ($claimed -lt $bestClaim -or ($claimed -eq $bestClaim -and ($winner.Length -eq 0 -or [string]::CompareOrdinal($name, $winner) -lt 0))) {
+        $winner = $name
+        $bestClaim = $claimed
+      }
     }
   }
   $activationText = $activation.ToString('D')

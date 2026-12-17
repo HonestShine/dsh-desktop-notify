@@ -1,6 +1,6 @@
 /**
- * Manual WinRT transport probe. Run with the plugin disabled so its watcher
- * does not consume the rendezvous file.
+ * Manual WinRT transport probe. Run with the plugin disabled so the probe is
+ * the only enabled instance leasing the Windows action protocol.
  *
  *   node scripts/winrt-probe.mjs [seconds] [--auto]
  *
@@ -24,6 +24,7 @@ const notifier = new WinRtNotifier({
   soundMode: 'system',
   systemName: '',
   pluginDir,
+  enabled: true,
   logger: (message) => console.error(`[winrt-probe] ${message}`),
 })
 

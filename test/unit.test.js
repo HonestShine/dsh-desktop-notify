@@ -330,6 +330,40 @@ test('mapOutcome resolves label activation values', () => {
   assert.equal(mapOutcome(actions, undefined, undefined).reason, 'sent')
 })
 
+test('protocol coordinator retries a transient Windows heartbeat sharing conflict while still owner', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  let failNext = false
+  const lost = []
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), ttl: 5000, renew: 60_000, poll: 60_000,
+    onLost: (reason) => lost.push(reason),
+    nativeBroker: async () => ({ ok: true, state: 'owned', removed: true }),
+    heartbeatWriter: (file, value) => {
+      if (failNext) {
+        failNext = false
+        throw Object.assign(new Error('EPERM: rename could not replace a heartbeat being read'), { code: 'EPERM' })
+      }
+      writeFileSync(file, JSON.stringify(value))
+    },
+  })
+  assert.equal((await coordinator.acquire()).ok, true)
+  assert.equal(existsSync(coordinator.heartbeat), true)
+
+  failNext = true
+  await coordinator.tick()
+  assert.equal(coordinator.status().state, 'active')
+  assert.equal(existsSync(coordinator.heartbeat), true)
+  assert.equal(lost.length, 0)
+  await coordinator.tick()
+  assert.equal(coordinator.status().state, 'active')
+
+  const released = await coordinator.release()
+  assert.equal(released.ok, true)
+  assert.equal(released.removed, true)
+  assert.equal(existsSync(coordinator.heartbeat), false)
+})
+
 test('platform option builders carry actions, sound, and identity', () => {
   const base = {
     title: 'Title',
