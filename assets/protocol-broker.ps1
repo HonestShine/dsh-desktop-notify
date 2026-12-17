@@ -86,11 +86,24 @@ function Deploy-Entry {
   }
 }
 
+function Test-LegacyCommand([string]$Command) {
+  if ($Command.Length -gt 2048) { return $false }
+  $pattern = '^"([A-Za-z]:\\[^"\r\n]+)" //B //Nologo "([A-Za-z]:\\[^"\r\n]+\\assets\\activate\.vbs)" "([A-Za-z]:\\[^"\r\n]+\\dsh-desktop-notify\\actions)" "%1"$'
+  $match = [regex]::Match($Command, $pattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  if (-not $match.Success) { return $false }
+  $expectedWscript = [IO.Path]::Combine([string]$env:SystemRoot, 'System32', 'wscript.exe')
+  $expectedActions = [IO.Path]::Combine([string]$env:LOCALAPPDATA, 'dsh-desktop-notify', 'actions')
+  return [string]::Equals($match.Groups[1].Value, $expectedWscript, [StringComparison]::OrdinalIgnoreCase) -and
+    [string]::Equals($match.Groups[3].Value, $expectedActions, [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Inspect {
   $root = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $false)
   if ($null -eq $root) { return @{ state = 'absent' } }
   try {
-    if (-not (Same-Set (Value-Names $root) @('@', 'DSHNotifyOwnership', 'URL Protocol'))) { return @{ state = 'conflict' } }
+    $modern = Same-Set (Value-Names $root) @('@', 'DSHNotifyOwnership', 'URL Protocol')
+    $legacy = Same-Set (Value-Names $root) @('@', 'Owner', 'URL Protocol')
+    if (-not $modern -and -not $legacy) { return @{ state = 'conflict' } }
     if (-not (Same-Set (Subkey-Names $root) @('shell'))) { return @{ state = 'conflict' } }
     $shell = $root.OpenSubKey('shell', $false)
     if ($null -eq $shell -or (Value-Names $shell).Count -ne 0 -or -not (Same-Set (Subkey-Names $shell) @('open'))) { return @{ state = 'conflict' } }
@@ -103,11 +116,17 @@ function Inspect {
         $root.GetValue('', $null, $options) -cne 'URL:DSH Notification Actions' -or
         $root.GetValue('URL Protocol', $null, $options) -cne '' -or
         $command.GetValueKind('') -ne [Microsoft.Win32.RegistryValueKind]::String) { return @{ state = 'conflict' } }
+    $installed = [string]$command.GetValue('', $null, $options)
+    if ($legacy) {
+      $owner = $root.GetValue('Owner', $null, $options)
+      if ($owner -isnot [string] -or $owner -cnotmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' -or
+          -not (Test-LegacyCommand $installed)) { return @{ state = 'conflict' } }
+      return @{ state = 'legacy'; command = $installed; generation = $owner }
+    }
     $raw = $root.GetValue('DSHNotifyOwnership', $null, $options)
     if ($raw -isnot [string] -or $raw.Length -gt 2048) { return @{ state = 'conflict' } }
     try { $meta = $raw | ConvertFrom-Json } catch { return @{ state = 'conflict' } }
     if ($null -eq $meta -or $meta.schema -cne $schema -or $meta.command -isnot [string]) { return @{ state = 'conflict' } }
-    $installed = [string]$command.GetValue('', $null, $options)
     if ($installed -cne $meta.command) { return @{ state = 'conflict' } }
     return @{ state = 'owned'; command = $installed; generation = [string]$meta.generation; metadata = $meta }
   } finally {
@@ -224,6 +243,8 @@ try {
 
   if ($Action -eq 'register') {
     if ($view.state -eq 'conflict') { $result.state = 'conflict'; $result.reason = 'foreign-or-modified'; Emit-Result; exit 0 }
+    # Upgrading an installed 0.3.x plugin must retire its known legacy handler.
+    # Inspect admits that state only for the exact retired launch command.
     if ($view.state -eq 'owned' -and $view.command -cne $desiredCommand) { $result.state = 'conflict'; $result.reason = 'foreign-command'; Emit-Result; exit 0 }
     # The registry lock serializes admission. A live different owner keeps its
     # registration even when the contender happened to start with a lower UUID.
@@ -248,9 +269,29 @@ try {
       $configuration.SetValue('URL Protocol', '', [Microsoft.Win32.RegistryValueKind]::String)
       $configuration.SetValue('', 'URL:DSH Notification Actions', [Microsoft.Win32.RegistryValueKind]::String)
       $configuration.SetValue('DSHNotifyOwnership', $meta, [Microsoft.Win32.RegistryValueKind]::String)
+      if ($view.state -eq 'legacy') { $configuration.DeleteValue('Owner', $false) }
       $configuration.Close()
     } catch {
       if ($null -ne $configuration) { $configuration.Close() }
+      if ($view.state -eq 'legacy') {
+        try {
+          $restore = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $true)
+          if ($null -ne $restore) {
+            try {
+              $restoreShell = $restore.OpenSubKey('shell', $true)
+              $restoreOpen = $restoreShell.OpenSubKey('open', $true)
+              $restoreCommand = $restoreOpen.OpenSubKey('command', $true)
+              try { $restoreCommand.SetValue('', $view.command, [Microsoft.Win32.RegistryValueKind]::String) } finally {
+                $restoreCommand.Close(); $restoreOpen.Close(); $restoreShell.Close()
+              }
+              if ($restore.GetValueNames() -contains 'DSHNotifyOwnership') { $restore.DeleteValue('DSHNotifyOwnership', $false) }
+              $restore.SetValue('', 'URL:DSH Notification Actions', [Microsoft.Win32.RegistryValueKind]::String)
+              $restore.SetValue('URL Protocol', '', [Microsoft.Win32.RegistryValueKind]::String)
+              $restore.SetValue('Owner', $view.generation, [Microsoft.Win32.RegistryValueKind]::String)
+            } finally { if ($null -ne $restore) { $restore.Close() } }
+          }
+        } catch { }
+      }
       if ($created -and (Inspect).state -in @('absent', 'conflict')) {
         try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegistryPath, $false) } catch { }
       }

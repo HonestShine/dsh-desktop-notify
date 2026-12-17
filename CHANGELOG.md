@@ -14,6 +14,7 @@ Preview only: security hardening for the Windows notification action protocol. T
 ### Security
 
 - **Contention-safe Windows heartbeat renewal**: live testing showed a heartbeat replacement can fail with a sharing violation while the native entry reads it. The owner now keeps its valid lease and retries instead of revoking; the entry tolerates a transient miss during replacement. Verified with concurrent real Node renewals and PowerShell readers.
+- **Verified upgrade from the retired handler**: the native broker recognizes only the exact previous official `wscript.exe`/`activate.vbs` registration topology and replaces it with the stable entry. Foreign or modified registrations remain rejected.
 - **Leased protocol ownership**: generation heartbeats, first-claimant election and a native registry transaction prevent two live windows from overwriting each other's handler, including a contender with a lower UUID.
 - **Exact registration and unregistration**: the broker refuses foreign or modified registry topology, replaces only an owned stable entry, and deletes only the matching owned generation. A stale or losing instance cannot remove the new owner's handler.
 - **Stable, bounded activation boundary**: the registered command invokes a per-user stable PowerShell entry with canonical UUID/decision validation. It never loads scripts from the replaceable package. Intents are bounded, create-new files carrying generation, token and action; claims are single-use and accepted only by the owning notifier while the token is pending.
