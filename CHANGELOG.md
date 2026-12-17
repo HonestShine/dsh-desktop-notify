@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
-## [Unreleased]
+## [4.0.0-rc.2] - 2026-12-17
 
-Preview changes on the macOS lifecycle branch; not published to npm or distributed as a release.
+Preview only: managed macOS notification lifecycle with Windows behavior regression-verified on a native host. This prerelease is distributed through GitHub Releases and is not published to npm.
 
 ### Added
 
@@ -25,7 +25,8 @@ Preview changes on the macOS lifecycle branch; not published to npm or distribut
 
 ### Verification
 
-- Automated contract tests exercise macOS install, update, repair, uninstall, rollback, recovery, stale-generation rejection and fake-`launchctl` behavior. These tests do not prove real macOS LaunchAgent loading, TCC notification permission, desktop delivery or recovery under a real `launchctl`; macOS remains unverified on a Mac host.
+- All 83 automated tests pass: 53 unit tests, 14 native Windows lifecycle tests on this Windows host and 16 macOS contract tests using a simulated `launchctl`. Windows install, update, repair, uninstall, rollback and recovery regressions remain green.
+- macOS contract tests exercise install, update, repair, uninstall, rollback, recovery, stale-generation rejection and managed service delivery. They do not prove real macOS LaunchAgent loading, TCC notification permission, desktop delivery or recovery under a real `launchctl`; macOS remains unverified on a Mac host.
 
 ## [4.0.0-rc.1] - 2026-12-17
 

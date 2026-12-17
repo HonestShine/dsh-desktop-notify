@@ -7,9 +7,9 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [4.0.0-rc.2] - 2026-12-17
 
-macOS 生命周期分支上的本地预览变更；不发布到 npm，也不作为正式版本分发。
+仅预览：包含受管 macOS 通知生命周期，并在 Windows 本机重新验证了 Windows 行为。此预发布版本仅通过 GitHub Releases 分发，不发布到 npm。
 
 ### 新增
 
@@ -25,7 +25,8 @@ macOS 生命周期分支上的本地预览变更；不发布到 npm，也不作�
 
 ### 验证
 
-- 自动化契约测试覆盖 macOS 安装、更新、修复、卸载、回滚、恢复、过期代际拒绝及模拟 `launchctl` 行为。这些测试不能证明真实 macOS 上的 LaunchAgent 加载、TCC 通知权限、桌面投递或真实 `launchctl` 下的恢复；macOS 尚未在 Mac 主机实测。
+- 83 项自动化测试全部通过：53 项单元测试、在本机 Windows 上运行的 14 项原生 Windows 生命周期测试，以及 16 项使用模拟 `launchctl` 的 macOS 契约测试。Windows 安装、更新、修复、卸载、回滚与恢复回归保持通过。
+- macOS 契约测试覆盖安装、更新、修复、卸载、回滚、恢复、过期代际拒绝及受管服务投递。这些测试不能证明真实 macOS 上的 LaunchAgent 加载、TCC 通知权限、桌面投递或真实 `launchctl` 下的恢复；macOS 尚未在 Mac 主机实测。
 
 ## [4.0.0-rc.1] - 2026-12-17
 
