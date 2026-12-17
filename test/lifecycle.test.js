@@ -1,0 +1,244 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  LifecycleController, LifecycleError, classifySnapshot, defaultProfileRoot, desiredProtocolCommand,
+  nativeBroker,
+} from '../lib/lifecycle.js'
+import { powershellPath } from '../lib/winrt-paths.js'
+
+const PACKAGE_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const PACKAGE_NAME = '@honorshine/dsh-desktop-notify'
+const OLD_GENERATION = '11111111-1111-4111-8111-111111111111'
+
+function sha(bytes) { return createHash('sha256').update(bytes).digest('hex') }
+
+async function harness(t, overrides = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-lifecycle-test-'))
+  const home = path.join(root, 'home')
+  const env = { ...process.env, USERPROFILE: home, HOME: home, DSH_HOME: path.join(home, '.dsh') }
+  const stateRoot = path.join(root, 'protocol')
+  const registryPath = `Software\\Classes\\dshnotify-test-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  const profileRoot = defaultProfileRoot('desktop', env)
+  const installedDir = path.join(profileRoot, 'node_modules', ...PACKAGE_NAME.split('/'))
+  const storeRoot = path.join(root, 'store')
+  const calls = []
+  const dshCalls = []
+  const failRemove = new Set()
+  const behavior = { ...overrides }
+  mkdirSync(home, { recursive: true })
+  const native = async (args) => {
+    const result = await nativeBroker({ packageDir: PACKAGE_DIR, stateRoot, registryPath, ...args })
+    calls.push({ action: args.action, state: result.state, reason: result.reason })
+    return result
+  }
+  const dsh = async (args) => {
+    dshCalls.push(args)
+    const action = args[3]
+    if (action === 'remove') {
+      const count = dshCalls.filter((call) => call[3] === 'remove').length
+      if (behavior.postFailure === true) return { ok: true, stdout: 'pretended' }
+      rmSync(installedDir, { recursive: true, force: true })
+      if (failRemove.has(count) || behavior.failAllRemove === true) return { ok: false, stderr: 'injected package removal failure after deletion' }
+      return { ok: true, stdout: 'removed' }
+    }
+    if (action === 'add') {
+      const source = args[4]
+      if (source.endsWith('.tgz')) return { ok: false, stderr: 'tests use package directories' }
+      try {
+        rmSync(installedDir, { recursive: true, force: true })
+        mkdirSync(path.dirname(installedDir), { recursive: true })
+        cpSync(source, installedDir, { recursive: true, dereference: true })
+        if (behavior.badInstallVersion !== undefined) {
+          const manifest = JSON.parse(readFileSync(path.join(installedDir, 'package.json'), 'utf8'))
+          manifest.version = behavior.badInstallVersion
+          writeFileSync(path.join(installedDir, 'package.json'), JSON.stringify(manifest))
+        }
+        return { ok: true, stdout: 'added' }
+      } catch (error) { return { ok: false, stderr: error.message } }
+    }
+    return { ok: false, stderr: 'unexpected fake DSH action' }
+  }
+  const controller = new LifecycleController({
+    env, storeRoot, stateRoot, registryPath, packageDir: PACKAGE_DIR, retryDelayMs: 1,
+    native, dsh, isHostRunning: async () => behavior.hostRunning === true,
+  })
+  t.after(() => {
+    const cleanup = `$p='HKCU:\\${registryPath}'; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }`
+    try { execFileSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', cleanup], { windowsHide: true }) } catch { /* best effort test-key cleanup */ }
+    rmSync(root, { recursive: true, force: true })
+  })
+  const installOldPackage = () => {
+    mkdirSync(installedDir, { recursive: true })
+    for (const name of ['package.json', 'assets', 'lib', 'bin']) {
+      cpSync(path.join(PACKAGE_DIR, name), path.join(installedDir, name), { recursive: true })
+    }
+    const manifest = JSON.parse(readFileSync(path.join(installedDir, 'package.json'), 'utf8'))
+    manifest.version = '0.3.2'
+    writeFileSync(path.join(installedDir, 'package.json'), JSON.stringify(manifest))
+  }
+  const createLegacy = (generation = OLD_GENERATION) => {
+    installOldPackage()
+    const actions = path.join(process.env.LOCALAPPDATA, 'dsh-desktop-notify', 'actions')
+    const command = `"C:\\Windows\\System32\\wscript.exe" //B //Nologo "${path.join(installedDir, 'assets', 'activate.vbs')}" "${actions}" "%1"`
+    const script = [
+      `$p='HKCU:\\${registryPath}'`,
+      "New-Item -Path \"$p\\shell\\open\\command\" -Force | Out-Null",
+      "Set-ItemProperty -LiteralPath $p -Name '(default)' -Value 'URL:DSH Notification Actions'",
+      "New-ItemProperty -LiteralPath $p -Name 'URL Protocol' -PropertyType String -Value '' | Out-Null",
+      `New-ItemProperty -LiteralPath $p -Name 'Owner' -PropertyType String -Value '${generation}' | Out-Null`,
+      `Set-ItemProperty -LiteralPath \"$p\\shell\\open\\command\" -Name '(default)' -Value '${command}'`,
+    ].join('; ')
+    execFileSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true })
+    return command
+  }
+  return { root, env, stateRoot, registryPath, profileRoot, installedDir, storeRoot, calls, dshCalls, failRemove, behavior, controller, installOldPackage, createLegacy }
+}
+
+test('native snapshot is exact, hash-fenced and restorable', async (t) => {
+  const h = await harness(t)
+  try {
+    assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'absent')
+    const reg = await h.controller.native({ action: 'register', generation: OLD_GENERATION })
+    assert.equal(reg.state, 'owned')
+    const first = await h.controller.native({ action: 'snapshot' })
+    const file = path.join(h.root, 'snapshot.json')
+    writeFileSync(file, Buffer.from(first.snapshotBase64, 'base64'))
+    const refused = await h.controller.native({ action: 'remove-snapshot', expectedHash: '0'.repeat(64) })
+    assert.equal(refused.ok, false)
+    assert.equal((await h.controller.native({ action: 'snapshot' })).hash, first.hash)
+    assert.equal((await h.controller.native({ action: 'remove-snapshot', expectedHash: first.hash })).ok, true)
+    assert.equal((await h.controller.native({ action: 'restore-snapshot', expectedHash: first.hash, snapshotFile: file })).ok, true)
+    const restored = await h.controller.native({ action: 'snapshot' })
+    assert.equal(restored.hash, first.hash)
+    assert.equal(restored.state, 'owned')
+  } finally { try { await h.controller.native({ action: 'remove-snapshot', expectedHash: (await h.controller.native({ action: 'snapshot' })).hash }) } catch { /* cleanup */ } }
+})
+
+test('fresh install registers only after the package operation', async (t) => {
+  const h = await harness(t)
+  const result = await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.2' })
+  assert.equal(result.ok, true)
+  assert.equal(result.registration, 'owned')
+  assert.equal(result.corrected, false)
+  assert.deepEqual(h.calls.map((call) => call.action), ['snapshot', 'register', 'snapshot'])
+  assert.deepEqual(h.dshCalls[0].slice(0, 4), ['plugin', '--profile', 'desktop', 'add'])
+  const view = await h.controller.native({ action: 'snapshot' })
+  assert.equal(view.command.toLowerCase(), desiredProtocolCommand(h.stateRoot).toLowerCase())
+  assert.equal(sha(readFileSync(path.join(h.installedDir, 'assets', 'protocol-entry.ps1'))), sha(readFileSync(path.join(h.stateRoot, 'protocol-entry.ps1'))))
+})
+
+test('legacy install retires the exact old registration before replacement', async (t) => {
+  const h = await harness(t)
+  h.createLegacy()
+  const before = await h.controller.native({ action: 'snapshot' })
+  assert.equal(before.state, 'legacy')
+  assert.equal(classifySnapshot(before, { stateRoot: h.stateRoot, installedDir: h.installedDir }).kind, 'legacy')
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.2' })
+  assert.equal(result.corrected, true)
+  assert.equal(result.registration, 'owned')
+  const after = await h.controller.native({ action: 'snapshot' })
+  assert.notEqual(after.hash, before.hash)
+  assert.equal(after.state, 'owned')
+  assert.ok(existsSync(path.join(h.storeRoot, 'backups', `${before.hash}.json`)))
+})
+
+test('foreign registrations and legacy commands from other installations are untouched', async (t) => {
+  const h = await harness(t)
+  const otherState = path.join(h.root, 'other-protocol')
+  for (const dir of [otherState, path.join(otherState, 'generations'), path.join(otherState, 'inbox')]) mkdirSync(dir, { recursive: true })
+  await nativeBroker({ packageDir: PACKAGE_DIR, stateRoot: otherState, registryPath: h.registryPath, action: 'register', generation: OLD_GENERATION })
+  const before = await h.controller.native({ action: 'snapshot' })
+  assert.equal(classifySnapshot(before, { stateRoot: h.stateRoot }).kind, 'foreign-modern')
+  await assert.rejects(h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR }), (error) => error.code === 'foreign-registration')
+  assert.equal(h.dshCalls.length, 0)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).hash, before.hash)
+  await nativeBroker({ packageDir: PACKAGE_DIR, stateRoot: otherState, registryPath: h.registryPath, action: 'remove-snapshot', expectedHash: before.hash })
+  h.createLegacy()
+  const legacy = await h.controller.native({ action: 'snapshot' })
+  assert.equal(classifySnapshot(legacy, { stateRoot: h.stateRoot, installedDir: path.join(h.root, 'another-package') }).kind, 'unverified-legacy')
+})
+
+test('update with the same modern registration skips correction and hands off ownership', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.2' })
+  h.calls.length = 0
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '0.3.3-rc.2' })
+  assert.equal(result.skipped, true)
+  assert.equal(result.corrected, false)
+  assert.equal(h.calls.some((call) => call.action === 'remove-snapshot'), false)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'owned')
+})
+
+test('uninstall verifies package and exact registration removal', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR })
+  h.dshCalls.length = 0
+  const before = await h.controller.native({ action: 'snapshot' })
+  const result = await h.controller.uninstall({ profile: 'desktop' })
+  assert.equal(result.attempts, 1)
+  assert.equal(existsSync(h.installedDir), false)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'absent')
+  assert.equal(existsSync(path.join(h.storeRoot, 'backups', `${before.hash}.json`)), true)
+})
+
+test('uninstall rollback restores both sides before retrying and succeeds on attempt three', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR })
+  h.dshCalls.length = 0
+  const before = await h.controller.native({ action: 'snapshot' })
+  h.failRemove.add(1); h.failRemove.add(2)
+  const result = await h.controller.uninstall({ profile: 'desktop' })
+  assert.equal(result.attempts, 3)
+  assert.equal(h.dshCalls.filter((call) => call[3] === 'remove').length, 3)
+  assert.equal(h.dshCalls.filter((call) => call[3] === 'add').length, 2)
+  assert.equal(h.calls.filter((call) => call.action === 'restore-snapshot' && call.state === 'owned').length, 2)
+  assert.equal(h.calls.filter((call) => call.action === 'remove-snapshot' && call.state === 'absent').length, 3)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'absent')
+  assert.equal(existsSync(h.installedDir), false)
+  const journal = JSON.parse(readFileSync(path.join(h.storeRoot, 'journal.json'), 'utf8'))
+  assert.equal(journal.attempts, 3)
+  assert.equal(journal.phase, 'post-uninstall-verified')
+  assert.notEqual(before.hash, '')
+})
+
+test('three removed-but-unverified uninstalls stop and leave the original working state', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR })
+  h.dshCalls.length = 0
+  const before = await h.controller.native({ action: 'snapshot' })
+  h.behavior.failAllRemove = true
+  await assert.rejects(h.controller.uninstall({ profile: 'desktop' }), (error) => error.code === 'uninstall-exhausted' && error.detail.attempts === 3 && error.detail.restored === true)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).hash, before.hash)
+  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '0.3.3-rc.2')
+  assert.equal(h.dshCalls.filter((call) => call[3] === 'remove').length, 3)
+  assert.equal(h.dshCalls.filter((call) => call[3] === 'add').length, 3)
+})
+
+test('package removal reported successful without deleting is rolled back and retried', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR })
+  const before = await h.controller.native({ action: 'snapshot' })
+  h.behavior.postFailure = true
+  await assert.rejects(h.controller.uninstall({ profile: 'desktop' }), (error) => error.code === 'uninstall-exhausted' && error.detail.restored === true)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).hash, before.hash)
+  assert.equal(existsSync(h.installedDir), true)
+  assert.equal(h.dshCalls.filter((call) => call[3] === 'remove').length, 3)
+})
+
+test('busy controller and live DSH refusal do not mutate package or registry', async (t) => {
+  const h = await harness(t)
+  h.behavior.hostRunning = true
+  await assert.rejects(h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR }), (error) => error.code === 'host-running')
+  assert.equal(h.calls.length, 0)
+  assert.equal(h.dshCalls.length, 0)
+  h.behavior.hostRunning = false
+  await assert.rejects(h.controller.uninstall({ profile: 'bad/profile' }), (error) => error.code === 'invalid-profile')
+})

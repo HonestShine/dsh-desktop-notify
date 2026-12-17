@@ -131,9 +131,19 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ### 说明
 
+- **Windows 协议生命周期（0.3.3-rc.2 预览）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为带校验和回滚的事务执行：
+
+```powershell
+# 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-0.3.3-rc.2.tgz
+node bin/dsh-notify-lifecycle.js uninstall --profile web
+node bin/dsh-notify-lifecycle.js status --profile web
+```
+
+控制器检测到 DSH 仍在运行会拒绝操作。它先确认包已安装，再注册协议并核对完整的拥有拓扑；失败则回滚。卸载先核对精确拥有的注册并备份，再调用 `dsh plugin` 移除包，确认包确实消失后才删除该注册。任何一步失败都会恢复原来的包与注册后重试，最多三次；外来、被修改或无法验证的注册不会被覆盖或删除。必须使用该控制器卸载，不要在 DSH 停止时直接运行 `dsh plugin remove`：那不会执行包内清理，会遗留外部协议注册。普通 `dsh plugin add/remove` 不提供这套跨包事务。
 - 上面命令里的 profile 是 `web`（`dsh web` 用的 profile）。桌面端（Electron）的 `desktop` profile 由应用自己管理，CLI 会拒绝 `--profile desktop`，请改用桌面端内置的 `plugin_manager` 安装同一目录或 tarball。
 - **通知服务生命周期**：启用时先取得带心跳的 generation 租约，再向 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1` 部署带所有权标记的稳定入口，成功后才注册 `HKCU\Software\Classes\dshnotify`。原生事务锁串行化注册，拒绝覆盖其他存活所有者或外来/被修改的键。禁用或卸载先撤下自己的租约，再仅删除与当前 generation 及完整拥有拓扑精确匹配的注册；修改过或属于新实例的注册绝不误删。崩溃进程的租约过期后可由新实例接管。
-- 卸载：`dsh plugin --profile web remove dsh-desktop-notify`（卸载/禁用后协议会自动注销，无需手工清理注册表）。
+- Windows 卸载请用上面的 `dsh-notify-lifecycle uninstall`，不要只执行 `dsh plugin --profile web remove`。
 - 插件写入 profile，影响该 profile 的所有会话；禁用/卸载后恢复原生行为。
 - 首次安装后若设置页没有立即出现，重启 `dsh web` 再 F5 刷新。
 
@@ -270,6 +280,7 @@ node scripts/make-chime.mjs        # 重新生成 assets/notify.wav 与 assets/a
 
 - 版本历史：中文翻译见 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)，英文主文档见 [CHANGELOG.md](../CHANGELOG.md)。
 - 发布包：GitHub Releases（`v0.1.0` 起）；同时发布到 npm：`@honorshine/dsh-desktop-notify`。
+- 预览版本（`-rc.N`）只生成本地预览包，不发布到 npm；npm 只接收正式版本。Windows 的 `0.3.3-rc.1` 已由 `0.3.3-rc.2` 取代，不建议使用。
 
 ## 文档
 

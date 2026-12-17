@@ -1,12 +1,15 @@
 {
   "name": "@honorshine/dsh-desktop-notify",
-  "version": "0.3.3-rc.1",
+  "version": "0.3.3-rc.2",
   "main": "./index.js",
   "publishConfig": {
     "access": "public"
   },
   "description": "Native desktop notifications with inline approval actions and customizable sounds for DeepSeek Harness.",
   "type": "module",
+  "bin": {
+    "dsh-notify-lifecycle": "./bin/dsh-notify-lifecycle.js"
+  },
   "license": "MIT",
   "author": "HonestShine",
   "packageManager": "pnpm@12.6.0",
@@ -35,11 +38,13 @@
   ],
   "exports": {
     ".": "./index.js",
+    "./lifecycle": "./lib/lifecycle.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
+    "bin",
     "index.js",
     "lib",
     "client.js",

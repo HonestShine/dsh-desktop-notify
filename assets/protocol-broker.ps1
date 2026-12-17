@@ -1,13 +1,15 @@
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('register', 'unregister', 'status', 'cleanup')]
+  [ValidateSet('register', 'unregister', 'status', 'cleanup', 'snapshot', 'remove-snapshot', 'restore-snapshot')]
   [string]$Action,
   [Parameter(Mandatory = $true)]
   [string]$StateRoot,
   [Parameter(Mandatory = $true)]
   [string]$EntrySource,
   [string]$Generation = '',
-  [string]$RegistryPath = 'Software\Classes\dshnotify'
+  [string]$RegistryPath = 'Software\Classes\dshnotify',
+  [string]$ExpectedHash = '',
+  [string]$SnapshotFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -165,6 +167,51 @@ function Remove-Owned {
   }
 }
 
+function Read-SnapshotNode($key, [string]$relative) {
+  $values = @()
+  foreach ($name in @($key.GetValueNames() | Sort-Object -CaseSensitive)) {
+    if ([string]$key.GetValueKind($name) -cne 'String') { throw 'protocol snapshot only accepts string registry values' }
+    $values += [ordered]@{ name = [string]$name; kind = 'String'; value = [string]$key.GetValue($name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+  }
+  $children = @()
+  foreach ($childName in @($key.GetSubKeyNames() | Sort-Object -CaseSensitive)) {
+    $child = $key.OpenSubKey($childName, $false)
+    if ($null -eq $child) { throw 'protocol registry changed during snapshot' }
+    try { $children += [ordered]@{ name = [string]$childName; node = (Read-SnapshotNode $child ([string]$childName)) } }
+    finally { $child.Close() }
+  }
+  return [ordered]@{ relative = $relative; values = @($values); children = @($children) }
+}
+
+function Get-SnapshotText {
+  $root = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $false)
+  if ($null -eq $root) { return '' }
+  try {
+    $snapshot = [ordered]@{ version = 1; path = $RegistryPath; tree = (Read-SnapshotNode $root '') }
+    return ($snapshot | ConvertTo-Json -Depth 16 -Compress)
+  } finally { $root.Close() }
+}
+
+function Get-Sha256([string]$text) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)))).Replace('-', '').ToLowerInvariant() }
+  finally { $sha.Dispose() }
+}
+
+function Write-SnapshotNode($key, $node) {
+  foreach ($item in @($node.values)) {
+    if ($item.kind -cne 'String' -or ([string]$item.name).Length -gt 255) { throw 'unsupported snapshot value' }
+    $key.SetValue([string]$item.name, [string]$item.value, [Microsoft.Win32.RegistryValueKind]::String)
+  }
+  foreach ($child in @($node.children)) {
+    $name = [string]$child.name
+    if ($name.Length -eq 0 -or $name.IndexOfAny([char[]]'\/') -ge 0) { throw 'invalid snapshot child name' }
+    $next = $key.CreateSubKey($name)
+    if ($null -eq $next) { throw 'could not create snapshot registry node' }
+    try { Write-SnapshotNode $next $child.node } finally { $next.Close() }
+  }
+}
+
 function Active-Heartbeat([string]$Only = '') {
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   $dir = Join-Path $StateRoot 'generations'
@@ -203,6 +250,54 @@ try {
   }
 
   $view = Inspect
+  if ($Action -eq 'snapshot') {
+    $text = Get-SnapshotText
+    $result.ok = $true
+    $result.state = $view.state
+    if ($view.state -eq 'owned' -or $view.state -eq 'legacy') {
+      $result.command = [string]$view.command
+      $result.generation = [string]$view.generation
+      $result.active = [bool](Active-Heartbeat ([string]$view.generation))
+    }
+    if ($text.Length -gt 0) {
+      $result.hash = Get-Sha256 $text
+      $result.snapshotBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))
+    } else { $result.hash = '' }
+    Emit-Result
+    exit 0
+  }
+  if ($Action -eq 'remove-snapshot' -or $Action -eq 'restore-snapshot') {
+    if ($ExpectedHash -notmatch '^[0-9a-f]{64}$') { throw 'invalid expected snapshot hash' }
+    if ($Action -eq 'remove-snapshot') {
+      $text = Get-SnapshotText
+      if ($view.state -eq 'absent') { $result.ok = $true; $result.state = 'absent'; $result.reason = 'not-registered'; Emit-Result; exit 0 }
+      if ($view.state -notin @('legacy', 'owned') -or $text.Length -eq 0 -or (Get-Sha256 $text) -cne $ExpectedHash) {
+        $result.state = 'conflict'; $result.reason = 'snapshot-mismatch-or-unknown-topology'; Emit-Result; exit 0
+      }
+      Remove-Owned
+      if ((Inspect).state -ne 'absent') { $result.state = 'failed'; $result.reason = 'snapshot-removal-not-confirmed'; Emit-Result; exit 1 }
+      $result.ok = $true; $result.removed = $true; $result.state = 'absent'
+      Emit-Result
+      exit 0
+    }
+    if ($view.state -ne 'absent') { $result.state = 'conflict'; $result.reason = 'restore-target-not-absent'; Emit-Result; exit 0 }
+    if (-not [IO.Path]::IsPathRooted($SnapshotFile) -or -not [IO.File]::Exists($SnapshotFile) -or $SnapshotFile.IndexOfAny([char[]]"`"'%`r`n`0") -ge 0) { throw 'invalid snapshot file' }
+    $info = Get-Item -LiteralPath $SnapshotFile -Force
+    if ($info.Length -le 0 -or $info.Length -gt 65536 -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'invalid snapshot file size or attributes' }
+    $text = [IO.File]::ReadAllText($SnapshotFile, [Text.Encoding]::UTF8)
+    if ((Get-Sha256 $text) -cne $ExpectedHash) { $result.state = 'conflict'; $result.reason = 'snapshot-file-hash-mismatch'; Emit-Result; exit 0 }
+    $doc = $text | ConvertFrom-Json
+    if ($null -eq $doc -or $doc.version -ne 1 -or $doc.path -cne $RegistryPath -or $null -eq $doc.tree -or [string]$doc.tree.relative -cne '') { throw 'invalid snapshot document' }
+    $created = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($RegistryPath)
+    if ($null -eq $created) { throw 'could not create restore target' }
+    try { Write-SnapshotNode $created $doc.tree } finally { $created.Close() }
+    $after = Inspect
+    $afterText = Get-SnapshotText
+    if ($after.state -eq 'conflict' -or (Get-Sha256 $afterText) -cne $ExpectedHash) { $result.state = 'failed'; $result.reason = 'restore-verification-failed'; Emit-Result; exit 1 }
+    $result.ok = $true; $result.state = $after.state
+    Emit-Result
+    exit 0
+  }
   if ($Action -eq 'status') {
     $result.ok = $true
     $result.state = $view.state
