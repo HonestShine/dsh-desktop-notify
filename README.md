@@ -132,11 +132,11 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ### Notes
 
-- **Windows protocol lifecycle (0.3.3-rc.3 preview)**: close DSH, then install, update, repair or uninstall the notification service as one transaction:
+- **Windows protocol lifecycle (0.3.3-rc.1 preview)**: close DSH, then install, update, repair or uninstall the notification service as one transaction:
 
 ```powershell
 # Run from an extracted checkout; the command is also installed as dsh-notify-lifecycle.
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-0.3.3-rc.3.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-0.3.3-rc.1.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
@@ -281,7 +281,7 @@ The bell icon, idle-away detection and session-title body are interactions inspi
 
 - Version history: [CHANGELOG.md](CHANGELOG.md) (English). Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 - Releases: GitHub Releases (since `v0.1.0`); the package is also published to npm as `@honorshine/dsh-desktop-notify`.
-- Prereleases (`-rc.N`) are distributed only as GitHub prereleases with preview artifacts and are never published to npm; npm receives stable versions only. Windows `0.3.3-rc.1` is superseded by `0.3.3-rc.3` and should not be used.
+- Prereleases (`-rc.N`) are distributed only as GitHub prereleases with preview artifacts and are never published to npm; npm receives stable versions only.
 
 ## Documentation
 

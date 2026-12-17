@@ -131,11 +131,11 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ### 说明
 
-- **Windows 协议生命周期（0.3.3-rc.3 预览）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为带校验和回滚的事务执行：
+- **Windows 协议生命周期（0.3.3-rc.1 预览）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为带校验和回滚的事务执行：
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-0.3.3-rc.3.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-0.3.3-rc.1.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
@@ -280,7 +280,7 @@ node scripts/make-chime.mjs        # 重新生成 assets/notify.wav 与 assets/a
 
 - 版本历史：中文翻译见 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)，英文主文档见 [CHANGELOG.md](../CHANGELOG.md)。
 - 发布包：GitHub Releases（`v0.1.0` 起）；同时发布到 npm：`@honorshine/dsh-desktop-notify`。
-- 预览版本（`-rc.N`）仅通过 GitHub 预发布版（prerelease）分发预览包，不发布到 npm；npm 只接收正式版本。Windows 的 `0.3.3-rc.1` 已由 `0.3.3-rc.3` 取代，不建议使用。
+- 预览版本（`-rc.N`）仅通过 GitHub 预发布版（prerelease）分发预览包，不发布到 npm；npm 只接收正式版本。
 
 ## 文档
 

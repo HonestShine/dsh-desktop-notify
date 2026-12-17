@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
-## [0.3.3-rc.3] - 2026-12-17
+## [0.3.3-rc.1] - 2026-12-17
 
-Preview only: durable crash-recovery hardening and real-DSH lifecycle validation. This prerelease is not published to npm.
+Preview only: Windows notification action protocol security hardening, durable lifecycle management and crash recovery, validated against real DSH. This prerelease is not published to npm.
 
 ### Fixed
 
@@ -21,32 +21,28 @@ Preview only: durable crash-recovery hardening and real-DSH lifecycle validation
 
 - **Crash-window native tests**: injected crashes during fresh install, legacy-handler update, same-version update and uninstall verify that `recover` restores both package and registration, or leaves the original absent for a fresh install (67 automated and native lifecycle tests total).
 
-## [0.3.3-rc.2] - 2026-12-17
+### Lifecycle management and runtime validation
 
-Preview only: verified Windows protocol lifecycle and real-host validation. This prerelease is not published to npm.
-
-### Added
+#### Added
 
 - **Out-of-package lifecycle controller**: `dsh-notify-lifecycle install|update|uninstall|repair|status|recover` keeps packages and the Windows protocol registration consistent even when the plugin is removed. It verifies the installed package, backs up only an owned registration, rolls back both package and registration on failure, and never deletes a foreign or modified key.
 - **Stable per-user protocol entry**: updates deploy the stable entry independently of the replaceable package. A legacy official `wscript.exe` handler is migrated only when its command resolves to the exact installed package; competing live generations and stale owners cannot overwrite or remove the current owner.
 - **Stress and lifecycle tests**: real concurrent heartbeat renewals and readers, registration contention, legacy migration, rollback, retry exhaustion and host-running preflight coverage (63 tests).
 
-### Fixed
+#### Fixed
 
 - **Heartbeat replacement races**: a native reader observing a missing heartbeat during replacement no longer causes a live owner to revoke its still-valid lease. Transient renewal conflicts are retried.
 - **Real `dsh plugin` invocation**: Windows `.cmd` shims are invoked through `cmd.exe /d /s /c` with explicit quoting; the controller also handles registration that becomes owned but not yet active while the host is stopped.
 
-### Verified locally
+#### Verified locally
 
 - Packed preview installed into an isolated DSH web profile, loaded by the real DSH runtime, and registered the owned native protocol with the matching generation.
 - Real WinRT test notification returned `sent: true` with two action labels. An early isolated invocation did not forward the temporary environment to its child process, so removal targeted a profile without the package; the controller exhausted its three attempts and restored the original package and registration. With the environment correctly inherited, isolated uninstall removed the package and verified the registration absent.
 - macOS remains theoretically compatible only (unchanged macOS path, not exercised on macOS).
 
-## [0.3.3-rc.1] - 2026-12-16
+### Protocol security hardening
 
-Preview only: security hardening for the Windows notification action protocol. This prerelease is not published to npm.
-
-### Security
+#### Security
 
 - **Contention-safe Windows heartbeat renewal**: live testing showed a heartbeat replacement can fail with a sharing violation while the native entry reads it. The owner now keeps its valid lease and retries instead of revoking; the entry tolerates a transient miss during replacement. Verified with concurrent real Node renewals and PowerShell readers.
 - **Verified upgrade from the retired handler**: the native broker recognizes only the exact previous official `wscript.exe`/`activate.vbs` registration topology and replaces it with the stable entry. Foreign or modified registrations remain rejected.
