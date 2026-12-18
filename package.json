@@ -1,6 +1,6 @@
 {
   "name": "@honorshine/dsh-desktop-notify",
-  "version": "4.0.0",
+  "version": "4.0.1-rc.1",
   "main": "./index.js",
   "publishConfig": {
     "access": "public"

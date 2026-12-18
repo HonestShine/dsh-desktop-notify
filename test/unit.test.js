@@ -14,6 +14,12 @@ import { isPlausibleHostAumid, pickIdentity, sameAppTarget } from '../lib/identi
 import { appBundleFromExecPath, normalizeBundleId, resolveMacBundleId } from '../lib/macos.js'
 import { Presence } from '../lib/presence.js'
 import { isRootSession } from '../lib/session.js'
+import {
+  buildWindowsUriInvocation,
+  powershellArgs,
+  powershellInvocation,
+  windowsProcessOptions,
+} from '../lib/win-launch.js'
 import { chooseGeneration, parseIntent, ProtocolCoordinator, validHeartbeat } from '../lib/protocol.js'
 import {
   formatApproval,
@@ -193,7 +199,7 @@ test('native broker removes only exact owned registry topology and generation', 
   assert.match(source, /Same-Set \(Value-Names \$root\)/u)
   assert.match(source, /Same-Set \(Subkey-Names \$root\)/u)
   assert.match(source, /\$view\.generation -ine \$Generation/u)
-  assert.match(source, /\$view\.command -cne \$desiredCommand/u)
+  assert.match(source, /\$view\.command -ine \$desiredCommand -and \$view\.command -ine \$previousCommand/u)
   assert.match(source, /function Test-LegacyCommand/u)
   assert.match(source, /-not \(Test-LegacyCommand \$installed\)/u)
   assert.match(source, /DeleteValue\('Owner', \$false\)/u)
@@ -859,4 +865,32 @@ test('identity ignores a shortcut for another executable and unregistered identi
     shortcuts: [{ appId: 'electron.app.DeepSeek Harness', target: String.raw`C:\Apps\DeepSeek Harness.exe` }],
     probes: [{ appId: 'electron.app.DeepSeek Harness', registered: true, setting: 'NoIdentity' }],
   }), null)
+})
+
+test('Windows child launches hide PowerShell and disallow shell interpretation', () => {
+  const args = powershellArgs('C:\\fixed script.ps1', ['argument value'], { command: false })
+  assert.deepEqual(args, [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+    '-File', 'C:\\fixed script.ps1', 'argument value',
+  ])
+  assert.equal(powershellArgs('script', [], { command: true })[6], '-Command')
+  assert.deepEqual(powershellInvocation('script.ps1', ['a'], { powershell: 'C:\\PowerShell.exe' }), {
+    command: 'C:\\PowerShell.exe',
+    args: [...args.slice(0, 6), '-File', 'script.ps1', 'a'],
+  })
+  assert.throws(() => powershellArgs(''), TypeError)
+  assert.deepEqual(windowsProcessOptions({ stdio: 'ignore', shell: true, windowsHide: false }), {
+    stdio: 'ignore', windowsHide: true, shell: false,
+  })
+})
+
+test('Windows shell launches are restricted to fixed application URIs', () => {
+  for (const uri of ['dsh://open', 'ms-settings:notifications']) {
+    const invocation = buildWindowsUriInvocation(uri)
+    assert.match(invocation.command, /\\System32\\rundll32\.exe$/iu)
+    assert.deepEqual(invocation.args, ['url.dll,FileProtocolHandler', uri])
+  }
+  for (const uri of ['file:///C:/Windows/System32/cmd.exe', 'dsh://open&calc', 'ms-settings:notifications ', '']) {
+    assert.throws(() => buildWindowsUriInvocation(uri), TypeError)
+  }
 })

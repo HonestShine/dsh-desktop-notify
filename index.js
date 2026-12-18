@@ -14,6 +14,7 @@ import { isRootSession } from './lib/session.js'
 import { SoundPlayer } from './lib/sound.js'
 import { TurnCache } from './lib/turns.js'
 import { WinRtNotifier } from './lib/winrt.js'
+import { openWindowsUri } from './lib/win-launch.js'
 
 const PLUGIN_DIR = fileURLToPath(new URL('.', import.meta.url))
 const BUNDLED_SOUND = fileURLToPath(new URL('./assets/notify.wav', import.meta.url))
@@ -711,11 +712,13 @@ export default class DesktopNotifyService extends Service {
   #focusApp() {
     if (process.platform !== 'win32' && process.platform !== 'darwin') return
     const url = 'dsh://open'
+    if (process.platform === 'win32') {
+      openWindowsUri(url)
+      return
+    }
     const options = { stdio: 'ignore', windowsHide: true, detached: true }
     try {
-      const child = process.platform === 'win32'
-        ? spawn('cmd.exe', ['/c', 'start', '', url], options)
-        : spawn('open', [url], options)
+      const child = spawn('open', [url], options)
       child.on('error', () => {})
       child.unref()
     } catch {

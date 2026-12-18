@@ -15,6 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $schema = 'dsh-desktop-notify.protocol.v1'
 $marker = '# dsh-desktop-notify protocol entry v1'
+$launcherMarker = "' dsh-desktop-notify protocol launcher v1"
 $result = [ordered]@{ ok = $false; removed = $false; state = 'failed'; reason = '' }
 $lock = $null
 
@@ -42,10 +43,46 @@ function Subkey-Names($key) {
   return @($key.GetSubKeyNames() | Sort-Object -CaseSensitive)
 }
 
-function Is-OwnedEntry([string]$file) {
+function Is-OwnedFile([string]$file, [string]$expectedMarker) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
   $text = [IO.File]::ReadAllText($file)
-  return $text.StartsWith($marker, [StringComparison]::Ordinal)
+  return $text.StartsWith($expectedMarker, [StringComparison]::Ordinal)
+}
+
+function Is-OwnedEntry([string]$file) {
+  return Is-OwnedFile $file $marker
+}
+
+function Same-Bytes([byte[]]$left, [byte[]]$right) {
+  if ($left.Length -ne $right.Length) { return $false }
+  for ($i = 0; $i -lt $left.Length; $i++) { if ($left[$i] -ne $right[$i]) { return $false } }
+  return $true
+}
+
+# Adds the GUI launcher without replacing any existing file. Returns true only
+# when this call created it, so a failed registration can remove its own file.
+function Deploy-Launcher {
+  $source = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
+  if (-not [IO.File]::Exists($source)) { throw 'protocol launcher source is missing' }
+  if (-not (Is-OwnedFile $source $launcherMarker)) { throw 'protocol launcher source has no ownership marker' }
+  $target = Join-Path $StateRoot 'protocol-launcher.vbs'
+  $bytes = [IO.File]::ReadAllBytes($source)
+  if ($bytes.Length -lt $launcherMarker.Length -or $bytes.Length -gt 16384) { throw 'protocol launcher source has an invalid size' }
+  if ([IO.File]::Exists($target)) {
+    $item = Get-Item -LiteralPath $target -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'reparse points are not allowed in protocol state' }
+    if (-not (Is-OwnedFile $target $launcherMarker)) { throw 'foreign file occupies the stable protocol launcher' }
+    if (-not (Same-Bytes ([IO.File]::ReadAllBytes($target)) $bytes)) { throw 'modified protocol launcher is not overwritten' }
+    return $false
+  }
+  $temp = Join-Path $StateRoot ('.launcher.' + [guid]::NewGuid().ToString('N') + '.tmp')
+  try {
+    [IO.File]::WriteAllBytes($temp, $bytes)
+    [IO.File]::Move($temp, $target)
+    return $true
+  } finally {
+    if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+  }
 }
 
 function Deploy-Entry {
@@ -66,10 +103,7 @@ function Deploy-Entry {
   $changed = $true
   if ([IO.File]::Exists($entry)) {
     $old = [IO.File]::ReadAllBytes($entry)
-    if ($old.Length -eq $bytes.Length) {
-      $changed = $false
-      for ($i = 0; $i -lt $old.Length; $i++) { if ($old[$i] -ne $bytes[$i]) { $changed = $true; break } }
-    }
+    $changed = -not (Same-Bytes $old $bytes)
   }
   if (-not $changed) { return }
   $temp = Join-Path $StateRoot ('.entry.' + [guid]::NewGuid().ToString('N') + '.tmp')
@@ -129,8 +163,10 @@ function Inspect {
     if ($raw -isnot [string] -or $raw.Length -gt 2048) { return @{ state = 'conflict' } }
     try { $meta = $raw | ConvertFrom-Json } catch { return @{ state = 'conflict' } }
     if ($null -eq $meta -or $meta.schema -cne $schema -or $meta.command -isnot [string]) { return @{ state = 'conflict' } }
+    if ([string]$meta.generation -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$') { return @{ state = 'conflict' } }
     if ($installed -cne $meta.command) { return @{ state = 'conflict' } }
-    return @{ state = 'owned'; command = $installed; generation = [string]$meta.generation; metadata = $meta }
+    if ($installed -ine $desiredCommand -and $installed -ine $previousCommand) { return @{ state = 'conflict' } }
+    return @{ state = 'owned'; command = $installed; generation = [string]$meta.generation; metadata = $meta; rawMetadata = $raw }
   } finally {
     if ($null -ne $command) { $command.Close() }
     if ($null -ne $open) { $open.Close() }
@@ -249,6 +285,15 @@ try {
     }
   }
 
+  $pshomeExe = Join-Path $PSHOME 'powershell.exe'
+  $entryPath = Join-Path $StateRoot 'protocol-entry.ps1'
+  $wscriptExe = Join-Path ([string]$env:SystemRoot) 'System32\wscript.exe'
+  $launcherPath = Join-Path $StateRoot 'protocol-launcher.vbs'
+  if (-not [IO.File]::Exists($wscriptExe)) { throw 'system Windows Script Host path is missing' }
+  # The previous official command is admitted only for exact match, in-place
+  # migration and removal; it is never written for a new registration.
+  $previousCommand = '"' + $pshomeExe + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $entryPath + '" "%1"'
+  $desiredCommand = '"' + $wscriptExe + '" //B //Nologo "' + $launcherPath + '" "%1"'
   $view = Inspect
   if ($Action -eq 'snapshot') {
     $text = Get-SnapshotText
@@ -309,10 +354,23 @@ try {
     if ($view.state -eq 'absent') { $result.ok = $true; $result.state = 'absent'; $result.reason = 'not-registered'; Emit-Result; exit 0 }
     if ($view.state -ne 'owned') { $result.state = 'conflict'; $result.reason = 'foreign-or-modified'; Emit-Result; exit 0 }
     if (Active-Heartbeat) { $result.state = 'busy'; $result.reason = 'active-owner'; Emit-Result; exit 0 }
+    $launcherSource = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
+    foreach ($ownedFile in @(
+      @{ Target = $entryPath; Source = $EntrySource },
+      @{ Target = $launcherPath; Source = $launcherSource }
+    )) {
+      if ([IO.File]::Exists($ownedFile.Target)) {
+        $item = Get-Item -LiteralPath $ownedFile.Target -Force
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            -not [IO.File]::Exists($ownedFile.Source) -or
+            -not (Same-Bytes ([IO.File]::ReadAllBytes($ownedFile.Target)) ([IO.File]::ReadAllBytes($ownedFile.Source)))) {
+          $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
+        }
+      }
+    }
     Remove-Owned
-    $entry = Join-Path $StateRoot 'protocol-entry.ps1'
-    if ((Is-OwnedEntry $entry) -and -not ((Get-Item -LiteralPath $entry -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-      [IO.File]::Delete($entry)
+    foreach ($ownedFile in @($entryPath, $launcherPath)) {
+      if ([IO.File]::Exists($ownedFile)) { [IO.File]::Delete($ownedFile) }
     }
     $result.ok = $true; $result.removed = $true; $result.state = 'absent'
     Emit-Result
@@ -320,14 +378,11 @@ try {
   }
   if ($Generation -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$') { throw 'invalid generation' }
 
-  $pshomeExe = Join-Path $PSHOME 'powershell.exe'
   if (-not [IO.File]::Exists($pshomeExe)) { throw 'system PowerShell path is missing' }
-  $entryPath = Join-Path $StateRoot 'protocol-entry.ps1'
-  $desiredCommand = '"' + $pshomeExe + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $entryPath + '" "%1"'
 
   if ($Action -eq 'unregister') {
     if ($view.state -eq 'absent') { $result.ok = $true; $result.state = 'absent'; $result.reason = 'not-registered'; Emit-Result; exit 0 }
-    if ($view.state -ne 'owned' -or $view.command -cne $desiredCommand -or $view.generation -ine $Generation) {
+    if ($view.state -ne 'owned' -or ($view.command -ine $desiredCommand -and $view.command -ine $previousCommand) -or $view.generation -ine $Generation) {
       $result.state = 'conflict'; $result.reason = 'owner-or-content-mismatch'; Emit-Result; exit 0
     }
     Remove-Owned
@@ -340,13 +395,26 @@ try {
     if ($view.state -eq 'conflict') { $result.state = 'conflict'; $result.reason = 'foreign-or-modified'; Emit-Result; exit 0 }
     # Upgrading an installed 0.3.x plugin must retire its known legacy handler.
     # Inspect admits that state only for the exact retired launch command.
-    if ($view.state -eq 'owned' -and $view.command -cne $desiredCommand) { $result.state = 'conflict'; $result.reason = 'foreign-command'; Emit-Result; exit 0 }
+    if ($view.state -eq 'owned' -and $view.command -ine $desiredCommand -and $view.command -ine $previousCommand) { $result.state = 'conflict'; $result.reason = 'foreign-command'; Emit-Result; exit 0 }
     # The registry lock serializes admission. A live different owner keeps its
     # registration even when the contender happened to start with a lower UUID.
     if ($view.state -eq 'owned' -and $view.generation -ine $Generation -and (Active-Heartbeat $view.generation)) {
       $result.state = 'conflict'; $result.reason = 'active-other-owner'; Emit-Result; exit 0
     }
-    Deploy-Entry
+    $launcherCreated = $false
+    try {
+      $launcherCreated = Deploy-Launcher
+      Deploy-Entry
+    } catch {
+      if ($launcherCreated) {
+        try {
+          if ((Is-OwnedFile $launcherPath $launcherMarker) -and (Same-Bytes ([IO.File]::ReadAllBytes($launcherPath)) ([IO.File]::ReadAllBytes((Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'))))) {
+            [IO.File]::Delete($launcherPath)
+          }
+        } catch { }
+      }
+      throw
+    }
     $meta = [ordered]@{ schema = $schema; generation = $Generation.ToLowerInvariant(); command = $desiredCommand } | ConvertTo-Json -Compress
     # Write the ownership record last. A failed update leaves the previous exact owner recoverable.
     $configuration = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $true)
@@ -368,7 +436,7 @@ try {
       $configuration.Close()
     } catch {
       if ($null -ne $configuration) { $configuration.Close() }
-      if ($view.state -eq 'legacy') {
+      if ($view.state -in @('legacy', 'owned')) {
         try {
           $restore = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $true)
           if ($null -ne $restore) {
@@ -379,16 +447,26 @@ try {
               try { $restoreCommand.SetValue('', $view.command, [Microsoft.Win32.RegistryValueKind]::String) } finally {
                 $restoreCommand.Close(); $restoreOpen.Close(); $restoreShell.Close()
               }
-              if ($restore.GetValueNames() -contains 'DSHNotifyOwnership') { $restore.DeleteValue('DSHNotifyOwnership', $false) }
+              if ($view.state -eq 'owned') {
+                $restore.SetValue('DSHNotifyOwnership', $view.rawMetadata, [Microsoft.Win32.RegistryValueKind]::String)
+              } elseif ($restore.GetValueNames() -contains 'DSHNotifyOwnership') { $restore.DeleteValue('DSHNotifyOwnership', $false) }
               $restore.SetValue('', 'URL:DSH Notification Actions', [Microsoft.Win32.RegistryValueKind]::String)
               $restore.SetValue('URL Protocol', '', [Microsoft.Win32.RegistryValueKind]::String)
-              $restore.SetValue('Owner', $view.generation, [Microsoft.Win32.RegistryValueKind]::String)
+              if ($view.state -eq 'legacy') { $restore.SetValue('Owner', $view.generation, [Microsoft.Win32.RegistryValueKind]::String) }
             } finally { if ($null -ne $restore) { $restore.Close() } }
           }
         } catch { }
       }
       if ($created -and (Inspect).state -in @('absent', 'conflict')) {
         try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegistryPath, $false) } catch { }
+      }
+      if ($launcherCreated) {
+        try {
+          $launcherSource = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
+          if ([IO.File]::Exists($launcherPath) -and (Same-Bytes ([IO.File]::ReadAllBytes($launcherPath)) ([IO.File]::ReadAllBytes($launcherSource)))) {
+            [IO.File]::Delete($launcherPath)
+          }
+        } catch { }
       }
       throw
     }

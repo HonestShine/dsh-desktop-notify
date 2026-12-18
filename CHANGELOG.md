@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.0.1-rc.1] - 2026-12-18
+
+Preview only: Windows console-window remediation. Distributed as a GitHub prerelease artifact only; do not publish this version to npm.
+
+### Fixed
+
+- Register the Windows `dshnotify:` protocol through the GUI-subsystem `wscript.exe` and a strict, fixed launcher instead of a console-subsystem PowerShell command. The launcher accepts only canonical protocol actions and starts the stable entry with a hidden window; it never evaluates URI content or uses a shell.
+- Run PowerShell children used for protocol registration, heartbeat, toasts and sounds with hidden-window options and without shell interpretation. Launch the fixed notification-settings and DSH-focus URIs through `rundll32.exe` instead of shell-launched PowerShell or `cmd.exe`.
+- Deploy and verify the launcher alongside the stable entry, recognize the official 4.0.0 console registration for migration, and refuse to overwrite, delete or clean up a modified/foreign launcher. A failed launcher deployment leaves existing ownership and files unchanged.
+
+### Verification
+
+- 88 automated tests: 55 unit, 17 native Windows lifecycle and 16 macOS contract tests. Native Windows coverage includes real `wscript.exe` → hidden PowerShell action delivery, migration from the official 4.0.0 registration and modified-launcher refusal. macOS remains covered by contract tests only.
+
 ## [4.0.0] - 2026-12-18
 
 Stable release: consolidates all changes from the 4.0.0 preview line and is published to npm as `@honorshine/dsh-desktop-notify@4.0.0`.

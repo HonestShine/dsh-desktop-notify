@@ -7,6 +7,20 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.0.1-rc.1] - 2026-12-18
+
+仅预览：修复 Windows 通知协议触发控制台窗口的问题。只通过 GitHub 预发布附件分发，不将此版本发布到 npm。
+
+### 修复
+
+- Windows `dshnotify:` 协议改为通过 GUI 子系统 `wscript.exe` 和严格校验的固定启动垫片注册，不再直接注册控制台子系统 PowerShell 命令。垫片只接受规范的协议动作，以隐藏窗口启动稳定入口，不执行 URI 内容，也不经过 shell。
+- 协议注册、心跳、通知和音效使用的 PowerShell 子进程统一附加隐藏窗口参数并禁止 shell 解释。固定允许的通知设置与 DSH 聚焦 URI 改由 `rundll32.exe` 启动，不再通过 shell 启动 PowerShell 或 `cmd.exe`。
+- 部署并核对稳定入口旁的启动垫片，识别官方 4.0.0 控制台注册以完成迁移；拒绝覆盖、删除或清理被修改或外来的启动文件。垫片部署失败不会破坏现有归属或文件。
+
+### 验证
+
+- 88 项自动化测试：55 项单元测试、17 项 Windows 原生生命周期测试、16 项 macOS 契约测试。Windows 原生覆盖包括真实 `wscript.exe` → 隐藏 PowerShell 的动作投递、官方 4.0.0 注册迁移和被修改启动文件的拒绝；macOS 本轮仍仅由契约测试覆盖。
+
 ## [4.0.0] - 2026-12-18
 
 正式版：合并 4.0.0 预览线的全部变更，并发布到 npm：`@honorshine/dsh-desktop-notify@4.0.0`。

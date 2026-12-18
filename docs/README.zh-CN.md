@@ -137,14 +137,14 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.0.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.1-rc.1.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
 
 控制器检测到 DSH 仍在运行会拒绝操作。Windows 上它安装包、注册自己拥有的 `dshnotify:` 协议并核对完整拓扑；macOS 上它注册每用户通知 LaunchAgent：控制器把独立 Node 运行时、消息代理和随依赖提供的 `terminal-notifier.app` 固定到自己的状态目录，再通过 `launchctl` 加载任务。macOS 运行时必须是独立的 Node.js 22+ 可执行文件；如果 DSH 本身运行在 Electron 上，请在调用控制器前用 `DSH_NOTIFY_NODE` 指向该可执行文件。Electron 应用二进制不能复制为后台服务运行时。每次安装、更新、修复和卸载都会在改变状态前保存带校验和的备份并写入预写日志。macOS 更新和修复会核对 plist 内容、文件归属与代际哈希，切换活动代际，按需重启受管任务，并要求精确匹配的新代返回经过认证的健康响应。卸载先注销并验证不存在，再调用 `dsh plugin` 移除包并确认两侧均已消失。任何一步失败都会恢复原来的包与注册；卸载最多尝试三次，每次重试前恢复先前可用的安装。外来、被修改或归属不明的注册不会被覆盖或删除。若进程在事务中途被终止，请关闭 DSH 后先运行 `node bin/dsh-notify-lifecycle.js recover` 再重试。普通 `dsh plugin add/remove` 不提供这套跨包事务。
 - 上面命令里的 profile 是 `web`（`dsh web` 用的 profile）。桌面端（Electron）的 `desktop` profile 由应用自己管理，CLI 会拒绝 `--profile desktop`，请改用桌面端内置的 `plugin_manager` 安装同一目录或 tarball。
-- **通知服务生命周期**：启用时先取得带心跳的 generation 租约，再向 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1` 部署带所有权标记的稳定入口，成功后才注册 `HKCU\Software\Classes\dshnotify`。原生事务锁串行化注册，拒绝覆盖其他存活所有者或外来/被修改的键。禁用或卸载先撤下自己的租约，再仅删除与当前 generation 及完整拥有拓扑精确匹配的注册；修改过或属于新实例的注册绝不误删。崩溃进程的租约过期后可由新实例接管。
+- **通知服务生命周期**：启用时先取得带心跳的 generation 租约，再向 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1` 部署带所有权标记的稳定 PowerShell 入口及 GUI 子系统启动垫片，成功后才注册 `HKCU\Software\Classes\dshnotify`。注册的命令通过 `wscript.exe` 启动垫片，不创建控制台窗口；垫片只接受规范协议参数，并以固定的隐藏窗口参数运行稳定入口。原生事务锁串行化注册，拒绝覆盖其他存活所有者或外来/被修改的注册键或启动文件。官方 4.0.0 的控制台注册仅用于经核对的升级迁移。禁用或卸载先撤下自己的租约，再仅删除与当前 generation 及完整拥有拓扑精确匹配的注册；修改过或属于新实例的注册绝不误删。清理操作只删除与官方包字节完全一致的协议文件。崩溃进程的租约过期后可由新实例接管。
 - Windows 与 macOS 卸载都请用上面的 `dsh-notify-lifecycle uninstall`，不要只执行 `dsh plugin --profile web remove`：这会绕过外部控制器，在 Windows 留下协议注册，或在 macOS 留下 LaunchAgent。
 - 插件写入 profile，影响该 profile 的所有会话；禁用/卸载后恢复原生行为。
 - 首次安装后若设置页没有立即出现，重启 `dsh web` 再 F5 刷新。
@@ -219,8 +219,8 @@ node bin/dsh-notify-lifecycle.js status --profile web
 
 1. 打开 **设置 → 系统 → 通知**，确认「通知」总开关与 DeepSeek Harness 的通知都开启，且专注助手/勿扰没有拦截。
 2. 通知头应显示 **DeepSeek Harness** 和应用图标。插件会自动读取开始菜单里 `DeepSeek Harness.lnk` 的 AppUserModelID（安装包已创建）；如果显示成了 AUMID 原文或图标不对，确认该快捷方式存在，或在 **设置 → 通知提醒 → 高级 → Windows 通知身份** 里手工填写 AppUserModelID 覆盖。
-3. 正常情况下插件启用时会自动注册 `dshnotify:`（禁用/卸载时自动注销）；若按钮失效，可在插件设置页点击「修复通知按钮协议」重新注册；注册表项位于 `HKCU\Software\Classes\dshnotify`，调用每用户稳定入口 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1\protocol-entry.ps1`，不依赖可被更新替换的插件包脚本路径。
-4. 按钮点击会启动 `wscript.exe` 写一个 JSON 到 `%LOCALAPPDATA%\dsh-desktop-notify\actions`，由 Host 在存在待处理按钮时轮询消费。若该目录没有新文件，检查 Windows 是否拦截了 `wscript.exe`，或安全软件是否阻止了自定义协议；`GET /desktop-notify/debug` 可查看最近的抑制原因。
+3. 正常情况下插件启用时会自动注册 `dshnotify:`（禁用/卸载时自动注销）；若按钮失效，可在插件设置页点击「修复通知按钮协议」重新注册；注册表项位于 `HKCU\Software\Classes\dshnotify`，通过 GUI 子系统程序 `wscript.exe` 调用每用户稳定启动垫片 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1\protocol-launcher.vbs`，不依赖可被更新替换的插件包脚本路径。启动垫片校验规范的 `dshnotify:` 参数，再以隐藏窗口方式启动稳定入口 `protocol-entry.ps1`。
+4. 按钮点击会启动 `wscript.exe` 启动垫片，由它把动作交给稳定入口并写一个 JSON 到 `%LOCALAPPDATA%\dsh-desktop-notify\actions`，Host 在存在待处理按钮时轮询消费。若该目录没有新文件，检查 Windows 是否拦截了 `wscript.exe`，或安全软件是否阻止了自定义协议或其隐藏的 PowerShell 子进程；`GET /desktop-notify/debug` 可查看最近的抑制原因。
 5. 系统提示音由 toast 的 `<audio ms-winsoundevent:...>` 播放；自定义/内置铃声由 `SoundPlayer` 播放。两者都不响时检查系统通知声音设置。
 
 > Windows 的按钮回传依赖 Host 进程存活；应用退出后，历史通知中的按钮不会再被处理。协议注册写在当前用户注册表，不需要管理员权限。
@@ -271,7 +271,7 @@ node scripts/make-chime.mjs        # 重新生成 assets/notify.wav 与 assets/a
 ## 已知限制
 
 - macOS 通知身份无法显示为 DeepSeek Harness（第三方 notifier 限制）。
-- Windows 使用 WinRT + 自定义协议；首次注册会写 `HKCU\Software\Classes\dshnotify`。若安全软件禁止注册命令调用系统 `powershell.exe`，按钮回传不可用。遇到外来或被修改的注册会报告冲突，不覆盖也不删除。
+- Windows 使用 WinRT + 自定义协议；首次注册会写 `HKCU\Software\Classes\dshnotify`，注册命令使用系统 GUI 程序 `wscript.exe` 启动垫片。若安全软件拦截 `wscript.exe` 或其隐藏的系统 PowerShell 子进程，按钮回传不可用。遇到外来或被修改的注册或启动文件会报告冲突，不覆盖也不删除。
 - Windows 自定义音频只支持 WAV；系统声音名必须以 `Notification.` 开头。
 - 动作标签会被清洗（去除 `,`/`;`、开头 `-`，上限 24 字符）；动作 id 只保留字母、数字、`_`、`-`；最多 3 个按钮。
 - 多个审批同时到达时只接管一个，其余交给应用内面板。
