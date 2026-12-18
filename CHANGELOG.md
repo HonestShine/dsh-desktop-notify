@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.0.0] - 2026-12-18
+
+Stable release: consolidates all changes from the 4.0.0 preview line and is published to npm as `@honorshine/dsh-desktop-notify@4.0.0`.
+
+### Compatibility
+
+- Audited against DeepSeek Harness `0.3.0-rc.4` (2026-12-17). Plugin-facing event, approval/question request, settings and route contracts are unchanged versus `0.3.0-rc.3`.
+- Host requirement remains `engines.dsh: >=0.2.0-rc.2 <0.4.0-0`; peer ranges remain `@deepseek-ai/cordis ^4.0.0` and `@deepseek-ai/schemastery ^3.18.0`.
+- Supported platforms are Windows and macOS only; Linux is unsupported and DSH Web is not a target. macOS behavior is validated by contract tests with a simulated `launchctl` and has not been verified on a real Mac host.
+- The package and lifecycle CLI version are `4.0.0`.
+
+### Included
+
+- **Managed macOS notification service and lifecycle controller** (from `4.0.0-rc.2`): authenticated per-user LaunchAgent loopback service, pinned Node runtime/agent/helper, generation and ownership validation, checksummed backups and write-ahead journal, restore on failure, and `dsh-notify-lifecycle` support for `install`, `update`, `repair`, `uninstall`, `status` and `recover`. Includes fixes for startup through the `current` link, bundled helper discovery, recovery after switching generations and unavailable custom notifier paths.
+- **Windows notification action protocol hardening, durable lifecycle management and crash recovery** (from `4.0.0-rc.1`).
+- **DSH `0.3.0-rc.4` compatibility metadata** and declared host/peer ranges (from `4.0.0-rc.3`).
+
+### Verification
+
+- `node --check index.js client.js lib/*.js bin/dsh-notify-lifecycle.js` all passed.
+- All 83 automated tests pass: 53 unit tests, 14 native Windows lifecycle tests on this Windows host and 16 macOS contract tests using a simulated `launchctl`.
+
 ## [4.0.0-rc.3] - 2026-12-18
 
 Preview only: adapted for DeepSeek Harness `0.3.0-rc.4`. This prerelease is distributed through GitHub Releases and is not published to npm.
