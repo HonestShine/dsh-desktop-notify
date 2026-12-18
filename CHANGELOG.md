@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.0.1-rc.2] - 2026-12-18
+
+Preview only: restore the interaction cue in focused windows. Distributed as a GitHub prerelease artifact only; do not publish this version to npm.
+
+### Fixed
+
+- Play the configured interaction cue for approvals, question-waterfall requests and programmatic `ask_user_question` calls while DSH is focused, even when toast notifications are suppressed or their switches are off. The cue is still controlled by the plugin master switch and its own `attention.enabled` / `attention.mode` settings. Question dedupe runs before cueing, and the existing 800 ms throttle and notification-sound muting are preserved. This affects Windows and macOS through their shared host handler; macOS was verified with a simulated platform, not on a real Mac.
+
+### Verification
+
+- 94 automated tests: 61 unit/service tests, 17 native Windows lifecycle tests and 16 macOS contract tests. Six new service-handler regression tests cover foreground approvals, question waterfalls, programmatic questions, notification-switch independence, silent/disabled cue modes, dedupe, throttling and background notification sounds on both `win32` and `darwin` detection paths. The native Windows lifecycle run verifies the existing protocol/launcher coverage after the version bump. macOS remains contract-tested only.
+
 ## [4.0.1-rc.1] - 2026-12-18
 
 Preview only: Windows console-window remediation. Distributed as a GitHub prerelease artifact only; do not publish this version to npm.

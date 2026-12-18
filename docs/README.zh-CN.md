@@ -137,7 +137,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.1-rc.1.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.1-rc.2.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
@@ -237,7 +237,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 
 ## 架构
 
-- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/macos-service.js`（向 `assets/macos-notification-agent.mjs` 发送认证后的回环请求）与 `lib/macos.js`（bundle id 检测），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音只在对应提醒未被事件开关或前台规则抑制时播放。
+- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/macos-service.js`（向 `assets/macos-notification-agent.mjs` 发送认证后的回环请求）与 `lib/macos.js`（bundle id 检测），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音由 `attention.enabled` 与 `attention.mode` 独立控制，不受窗口焦点或通知开关抑制；审批、提问瀑布与程序化提问共用 800ms 节流，提问先去重再播放提示音。
 - **通知服务**（`assets/macos-notification-agent.mjs`）：每用户代理只在临时回环端口接受有大小限制、带时间戳和 HMAC 认证、随机标识仅可使用一次的请求。它把经校验的通知载荷映射到固定可执行文件和参数，不经过 shell，也不接受调用方选择的标志；并发 helper 进程有上限，关闭时只删除自己的就绪记录。密钥是仅当前用户可读的 32 字节随机文件。注册由控制器（`lib/macos-lifecycle.js`）独占管理；观察端和插件不会直接调用 `launchctl` 或修改 plist。
 - **Client 插件**（`client.js`）：始终上报窗口焦点、空闲时间与 locale；在 `settings.section` 注册配置页，通过 `ctx.configForms.get('desktop-notify')` 读写 Host 配置，通过同源 `/desktop-notify/*` 路由做测试、试听、状态查询、诊断与 Windows 协议修复；0.2.2+ 注册原生 `settings.section.icon`，0.2.0/0.2.1 用 DOM 补丁（`data-shortcut-modal="settings"` + 标签 `<span>`），失败时保留外壳默认齿轮。
 - **HTTP 路由**：`/desktop-notify/status|health|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`，全部经过 `ctx.connection.requestRejection(req)` 鉴权，JSON body 上限 16 KiB。

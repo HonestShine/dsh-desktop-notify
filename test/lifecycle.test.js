@@ -149,7 +149,7 @@ test('GUI launcher hands a protocol action to the stable entry without a shell',
 
 test('fresh install registers only after the package operation', async (t) => {
   const h = await harness(t)
-  const result = await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  const result = await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   assert.equal(result.ok, true)
   assert.equal(result.registration, 'owned')
   assert.equal(result.corrected, false)
@@ -164,7 +164,7 @@ test('fresh install registers only after the package operation', async (t) => {
 
 test('official 4.0.0 console registration is upgraded to the GUI launcher', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   const previous = previousProtocolCommand(h.stateRoot)
   const metadata = JSON.stringify({ schema: 'dsh-desktop-notify.protocol.v1', generation: OLD_GENERATION, command: previous })
   const script = [
@@ -178,7 +178,7 @@ test('official 4.0.0 console registration is upgraded to the GUI launcher', asyn
   const before = await h.controller.native({ action: 'snapshot' })
   assert.equal(before.state, 'owned')
   assert.equal(classifySnapshot(before, { stateRoot: h.stateRoot }).outdated, true)
-  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   assert.equal(result.corrected, true)
   assert.equal(result.skipped, false)
   const after = await h.controller.native({ action: 'snapshot' })
@@ -187,7 +187,7 @@ test('official 4.0.0 console registration is upgraded to the GUI launcher', asyn
 
 test('modified launcher is refused by repair and cleanup without deletion', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
   const modified = Buffer.concat([readFileSync(launcher), Buffer.from("\r\n' modified by another owner\r\n")])
   writeFileSync(launcher, modified)
@@ -213,7 +213,7 @@ test('legacy install retires the exact old registration before replacement', asy
   const before = await h.controller.native({ action: 'snapshot' })
   assert.equal(before.state, 'legacy')
   assert.equal(classifySnapshot(before, { stateRoot: h.stateRoot, installedDir: h.installedDir }).kind, 'legacy')
-  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   assert.equal(result.corrected, true)
   assert.equal(result.registration, 'owned')
   const after = await h.controller.native({ action: 'snapshot' })
@@ -240,9 +240,9 @@ test('foreign registrations and legacy commands from other installations are unt
 
 test('update with the same modern registration skips correction and hands off ownership', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   h.calls.length = 0
-  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   assert.equal(result.skipped, true)
   assert.equal(result.corrected, false)
   assert.equal(h.calls.some((call) => call.action === 'remove-snapshot'), false)
@@ -289,7 +289,7 @@ test('three removed-but-unverified uninstalls stop and leave the original workin
   h.behavior.failAllRemove = true
   await assert.rejects(h.controller.uninstall({ profile: 'desktop' }), (error) => error.code === 'uninstall-exhausted' && error.detail.attempts === 3 && error.detail.restored === true)
   assert.equal((await h.controller.native({ action: 'snapshot' })).hash, before.hash)
-  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '4.0.1-rc.1')
+  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '4.0.1-rc.2')
   assert.equal(h.dshCalls.filter((call) => call[3] === 'remove').length, 3)
   assert.equal(h.dshCalls.filter((call) => call[3] === 'add').length, 3)
 })
@@ -344,7 +344,7 @@ test('recover restores the previous package and legacy registration after an int
   h.behavior.onDsh = async (args) => {
     if (args[3] === 'add' && interrupted === undefined) interrupted = readFileSync(path.join(h.storeRoot, 'journal.json'))
   }
-  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   assert.equal(updated.corrected, true)
   assert.equal(JSON.parse(interrupted).phase, 'installing')
   // Recreate the crash window: new package and owned handler exist, old
@@ -367,7 +367,7 @@ test('recover restores previous contents after an interrupted same-version updat
   h.behavior.onDsh = async (args) => {
     if (args[3] === 'add' && interrupted === undefined) interrupted = readFileSync(path.join(h.storeRoot, 'journal.json'))
   }
-  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.1' })
+  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.0.1-rc.2' })
   assert.equal(updated.skipped, true)
   assert.notDeepEqual(readFileSync(installedAsset), previousBytes)
   // The manifest version did not change, but the package contents did.
@@ -395,5 +395,5 @@ test('recover restores package and registration after an interrupted uninstall',
   assert.equal(recovered.phase, 'failed-restored')
   assert.equal(recovered.recovery, 'restored-pre-uninstall')
   assert.equal((await h.controller.native({ action: 'snapshot' })).hash, previous.hash)
-  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '4.0.1-rc.1')
+  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '4.0.1-rc.2')
 })

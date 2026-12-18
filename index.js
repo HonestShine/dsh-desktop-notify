@@ -355,8 +355,11 @@ export default class DesktopNotifyService extends Service {
         this.diagnostics.note(`suppressed question: duplicate ${key}`)
         return next()
       }
+      // The interaction cue belongs to the user's attention setting, not to
+      // the notification switches below. A foreground question is answered in
+      // the app, but still needs to be audible.
+      const cued = this.#cueAttention()
       if (this.#shouldRemind('question')) {
-        const cued = this.#cueAttention()
         try {
           const copy = formatQuestion(request, this.#locale(), this.#sessionTitleOf(request?.agent))
           void this.#remind(copy, { sound: !cued, silent: cued })
@@ -378,8 +381,8 @@ export default class DesktopNotifyService extends Service {
           this.diagnostics.note(`suppressed ptc question: duplicate ${key}`)
           return
         }
-        if (!this.#shouldRemind('question')) return
         const cued = this.#cueAttention()
+        if (!this.#shouldRemind('question')) return
         const copy = formatPtcQuestion(payload, this.#locale(), this.#sessionTitleOf(payload?.agent))
         void this.#remind(copy, { sound: !cued, silent: cued })
       } catch (error) {
@@ -477,6 +480,10 @@ export default class DesktopNotifyService extends Service {
         this.diagnostics.note('suppressed approval: plugin disabled')
         return await safeNext(next)
       }
+      // Toast takeover depends on focus and approval switches, but the audible
+      // approval cue does not. Its own enabled/mode setting and the burst
+      // throttle are enforced inside #cueAttention().
+      const cued = this.#cueAttention()
       if (!this.config.approval.enabled) {
         this.diagnostics.note('suppressed approval: switch off')
         return await safeNext(next)
@@ -496,10 +503,6 @@ export default class DesktopNotifyService extends Service {
         this.diagnostics.note('suppressed approval: action labels are not usable')
         return await safeNext(next)
       }
-      // Play the cue only once the takeover is certain. Playing it before the
-      // suppression checks made a disabled or foreground approval beep without
-      // ever showing anything.
-      const cued = this.#cueAttention()
       const hasClient = this.#hasLiveClient()
       if (!hasClient) this.diagnostics.note('approval: no live client; timeout extended')
       const timeoutMs = this.config.approval.timeoutSeconds * 1000
@@ -514,8 +517,8 @@ export default class DesktopNotifyService extends Service {
       const disposed = Promise.withResolvers()
       pending.cancel = () => disposed.resolve({ kind: 'dispose' })
       this.pendingApproval = pending
-      // The interaction cue already played at the top of the handler; playing
-      // the notification sound too would double-cue the same prompt.
+      // The interaction cue was evaluated before the notification-only gates.
+      // Playing the notification sound too would double-cue the same prompt.
       if (!cued) void this.sound.play(this.config.sound, { preview: false })
       const shown = this.notifier.show({
         title: copy.title,

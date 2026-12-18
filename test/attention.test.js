@@ -1,0 +1,238 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { normalizeConfig } from '../lib/normalize.js'
+
+// The plugin's Cordis and schema packages are provided by DSH at runtime and
+// are not installed in this checkout. Load the real service with only those
+// peer packages stubbed, then replace the OS-facing notifier and players.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@deepseek-ai/cordis') {
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent('export class Service { constructor(ctx, name) { this.ctx = ctx; this.name = name } }'),
+      }
+    }
+    if (specifier === '@deepseek-ai/schemastery') {
+      const schemaModule = [
+        'const schema = new Proxy(function () {}, {',
+        '  get(_target, property) { return property === "then" ? undefined : schema },',
+        '  apply() { return schema },',
+        '})',
+        'export default schema',
+      ].join('\n')
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent(schemaModule),
+      }
+    }
+    return nextResolve(specifier, context)
+  },
+})
+const { default: DesktopNotifyService } = await import('../index.js')
+
+const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
+
+function setPlatform(platform) {
+  Object.defineProperty(process, 'platform', { ...originalPlatform, value: platform })
+}
+
+function harness(platform, config = {}) {
+  setPlatform(platform)
+  const handlers = new Map()
+  const calls = { attention: [], sound: [], toasts: [], next: 0, notes: [] }
+  const dispose = { fn: undefined }
+  const ctx = {
+    logger: () => ({ info() {}, warn() {}, error() {} }),
+    effect(fn) {
+      dispose.fn = fn()
+      return () => {}
+    },
+    on(event, handler) {
+      if (!handlers.has(event)) handlers.set(event, [])
+      handlers.get(event).push(handler)
+    },
+    inject() {},
+    get(service) {
+      if (service === 'typertGateway') return { hasLiveClient: () => true }
+      return undefined
+    },
+  }
+  const service = new DesktopNotifyService(ctx, normalizeConfig(config))
+  if (service.warmupTimer !== undefined) clearTimeout(service.warmupTimer)
+  service.sound = {
+    play: async (sound, options) => {
+      calls.sound.push({ sound: { ...sound }, options })
+      return { ok: true }
+    },
+    stopAll() {},
+  }
+  service.attentionSound = {
+    play: async (sound, options) => {
+      calls.attention.push({ sound: { ...sound }, options })
+      return { ok: true }
+    },
+    stopAll() {},
+  }
+  service.notifier = {
+    show: async (input) => {
+      calls.toasts.push({ ...input })
+      return { reason: 'action', actionId: 'allow-once' }
+    },
+    close: async () => {},
+    clearAll() {},
+    unregisterProtocol: async () => ({ removed: false }),
+  }
+  service.lastCueAt = 0
+  // A fresh focused client with the default `onlyWhenHidden` settings is the
+  // exact foreground state in which the in-app approval/question panel appears.
+  service.presence.update({ clientId: 'foreground', focused: true, locale: 'zh-CN' })
+  const next = async () => {
+    calls.next += 1
+    return 'delegated'
+  }
+  return {
+    service,
+    calls,
+    handlers,
+    next,
+    close() {
+      dispose.fn?.()
+      setPlatform(originalPlatform.value)
+    },
+  }
+}
+
+const flush = () => new Promise((resolve) => setImmediate(resolve))
+const approval = (toolName = 'bash') => ({ toolName, reason: 'needs confirmation', agent: { id: 'a-' + toolName } })
+const question = (text = 'Proceed with the change?', id = 'q1') => ({
+  agent: { id: 'a-' + id, session: { id: 's-' + id } },
+  questions: [{ question: text }],
+})
+const ptc = (text = 'Proceed with the change?', id = 'q1') => ({
+  name: 'ask_user_question',
+  agent: { id: 'a-' + id, session: { id: 's-' + id } },
+  arguments: { questions: [{ question: text }] },
+})
+
+for (const platform of ['win32', 'darwin']) {
+  test(`${platform}: foreground approval, question waterfall and PTC cue independently of toasts`, async () => {
+    const h = harness(platform)
+    try {
+      const approvalResult = await h.handlers.get('approval/request')[0](approval(), h.next)
+      assert.equal(approvalResult, 'delegated')
+      assert.equal(h.calls.attention.length, 1)
+      assert.deepEqual(h.calls.attention[0].sound, { enabled: true, mode: 'bundled', file: '' })
+      assert.equal(h.calls.attention[0].options.preview, false)
+      assert.equal(h.calls.toasts.length, 0)
+      assert.equal(h.calls.sound.length, 0)
+
+      // A different prompt after the cooldown must cue too.
+      h.service.lastCueAt = 0
+      const request = question()
+      await h.handlers.get('user-questions/request')[0](request, h.next)
+      await flush()
+      assert.equal(h.calls.attention.length, 2)
+      assert.equal(h.calls.toasts.length, 0)
+      assert.equal(h.calls.sound.length, 0)
+
+      // The same prompt arriving from both PTC dispatch phases must cue once.
+      h.service.lastCueAt = 0
+      const payload = ptc('Switch branches now?', 'q2')
+      for (const event of ['tool/ptc-dispatch-start', 'tool/ptc-dispatch']) {
+        await h.handlers.get(event)[0](payload)
+      }
+      await flush()
+      assert.equal(h.calls.attention.length, 3)
+      assert.equal(h.calls.toasts.length, 0)
+      assert.equal(h.calls.sound.length, 0)
+    } finally {
+      h.close()
+    }
+  })
+}
+
+test('foreground cue still follows its own switch when notification toggles are off', async () => {
+  const h = harness('win32', {
+    approval: { enabled: false, onlyWhenHidden: true },
+    events: { question: false, onlyWhenHidden: true },
+  })
+  try {
+    assert.equal(await h.handlers.get('approval/request')[0](approval(), h.next), 'delegated')
+    await h.handlers.get('user-questions/request')[0](question(), h.next)
+    // 800 ms throttle allows one playback for two prompts in the same instant.
+    assert.equal(h.calls.attention.length, 1)
+    assert.equal(h.calls.toasts.length, 0)
+    h.service.lastCueAt = 0
+    await h.handlers.get('user-questions/request')[0](question('Another question?', 'q2'), h.next)
+    await flush()
+    assert.equal(h.calls.attention.length, 2)
+    assert.equal(h.calls.toasts.length, 0)
+  } finally {
+    h.close()
+  }
+})
+
+test('attention switches and silent mode never suppress background notifications', async () => {
+  for (const config of [
+    { attention: { enabled: false } },
+    { attention: { enabled: true, mode: 'none' } },
+  ]) {
+    const h = harness('darwin', config)
+    try {
+      h.service.presence.update({ clientId: 'foreground', focused: false })
+      await h.handlers.get('approval/request')[0](approval(), h.next)
+      await h.handlers.get('user-questions/request')[0](question(), h.next)
+      await flush()
+      assert.equal(h.calls.attention.length, 0)
+      assert.equal(h.calls.sound.length, 2)
+      assert.equal(h.calls.toasts.length, 2)
+      assert.equal(h.calls.toasts[0].silent, false)
+    } finally {
+      h.close()
+    }
+  }
+})
+
+test('an enabled cue silences only the notification sounds for shown toasts', async () => {
+  const h = harness('win32')
+  try {
+    h.service.presence.update({ clientId: 'foreground', focused: false })
+    await h.handlers.get('approval/request')[0](approval(), h.next)
+    await h.handlers.get('user-questions/request')[0](question(), h.next)
+    await flush()
+    assert.equal(h.calls.attention.length, 1)
+    assert.equal(h.calls.sound.length, 0)
+    assert.equal(h.calls.toasts.length, 2)
+    assert.equal(h.calls.toasts[0].silent, true)
+    assert.equal(h.calls.toasts[1].silent, true)
+  } finally {
+    h.close()
+  }
+})
+
+test('the cue remains throttled per burst and plugins off never install listeners', async () => {
+  const h = harness('win32')
+  try {
+    await h.handlers.get('approval/request')[0](approval('bash'), h.next)
+    h.service.lastCueAt = Date.now()
+    await h.handlers.get('approval/request')[0](approval('edit'), h.next)
+    await h.handlers.get('user-questions/request')[0](question('Different question?', 'q9'), h.next)
+    await flush()
+    assert.equal(h.calls.attention.length, 1)
+    h.service.lastCueAt = Date.now() - 801
+    await h.handlers.get('user-questions/request')[0](question('After cooldown?', 'q10'), h.next)
+    await flush()
+    assert.equal(h.calls.attention.length, 2)
+  } finally {
+    h.close()
+  }
+  const off = harness('win32', { enabled: false })
+  try {
+    assert.equal(off.handlers.get('approval/request'), undefined)
+    assert.equal(off.handlers.get('user-questions/request'), undefined)
+  } finally {
+    off.close()
+  }
+})
