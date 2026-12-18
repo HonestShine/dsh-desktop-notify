@@ -7,6 +7,22 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.0.0-rc.3] - 2026-12-18
+
+仅预览：适配 DeepSeek Harness `0.3.0-rc.4`。此预发布版本仅通过 GitHub Releases 分发，不发布到 npm。
+
+### 兼容性
+
+- 按 DSH `0.3.0-rc.4`（2026-12-17）审计。与 `0.3.0-rc.3` 相比，插件相关的事件、审批/提问请求、设置与路由契约无变化；上游改动仅涉及 Bash 工具（可选 `description` 处理）与终端卡片展示。
+- 宿主要求保持 `engines.dsh: >=0.2.0-rc.2 <0.4.0-0`；peer 范围保持 `@deepseek-ai/cordis ^4.0.0` 与 `@deepseek-ai/schemastery ^3.18.0`（`0.3.0-rc.4` 仍携带 cordis 4.2.1 与 schemastery 3.20.1）。
+- 支持平台仍仅为 Windows 与 macOS（不支持 Linux；DSH Web 不是目标）。
+- 预览包与生命周期 CLI 版本提升到 `4.0.0-rc.3`；无需改运行时代码。
+
+### 验证
+
+- `node --check index.js client.js lib/*.js bin/dsh-notify-lifecycle.js` 全部通过。
+- 83 项自动化测试全部通过：53 项单元测试、在本机 Windows 上运行的 14 项原生 Windows 生命周期测试，以及 16 项使用模拟 `launchctl` 的 macOS 契约测试。
+
 ## [4.0.0-rc.2] - 2026-12-17
 
 仅预览：包含受管 macOS 通知生命周期，并在 Windows 本机重新验证了 Windows 行为。此预发布版本仅通过 GitHub Releases 分发，不发布到 npm。

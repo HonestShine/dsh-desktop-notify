@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.0.0-rc.3] - 2026-12-18
+
+Preview only: adapted for DeepSeek Harness `0.3.0-rc.4`. This prerelease is distributed through GitHub Releases and is not published to npm.
+
+### Compatibility
+
+- Audited against DSH `0.3.0-rc.4` (2026-12-17). Plugin-facing event, approval/question request, settings and route contracts are unchanged versus `0.3.0-rc.3`; upstream changes affect only the Bash tool (optional `description` handling) and terminal-card display.
+- Host requirement remains `engines.dsh: >=0.2.0-rc.2 <0.4.0-0`; peer ranges remain `@deepseek-ai/cordis ^4.0.0` and `@deepseek-ai/schemastery ^3.18.0` (`0.3.0-rc.4` still carries cordis 4.2.1 and schemastery 3.20.1).
+- Supported platforms remain Windows and macOS only (Linux unsupported; DSH Web is not a target).
+- Bumped the preview package and lifecycle CLI version to `4.0.0-rc.3`; no runtime code change was required.
+
+### Verification
+
+- `node --check index.js client.js lib/*.js bin/dsh-notify-lifecycle.js` all passed.
+- All 83 automated tests pass: 53 unit tests, 14 native Windows lifecycle tests on this Windows host and 16 macOS contract tests using a simulated `launchctl`.
+
 ## [4.0.0-rc.2] - 2026-12-17
 
 Preview only: managed macOS notification lifecycle with Windows behavior regression-verified on a native host. This prerelease is distributed through GitHub Releases and is not published to npm.

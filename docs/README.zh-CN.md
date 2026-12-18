@@ -45,10 +45,11 @@ DeepSeek Harness 桌面端仅提供 Windows 与 macOS 安装包，本插件只�
 
 ## DSH 兼容性
 
-DSH 目前以 RC 形式发布（`0.2.x-rc.x`、`0.3.0-rc.x`）；本插件按 **0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3** 审计并适配，覆盖 0.2.0/0.2.1/0.2.2 各中间 RC（含 0.2.2-rc.1 / rc.2 / rc.3 / rc.4）。
+DSH 目前以 RC 形式发布（`0.2.x-rc.x`、`0.3.0-rc.x`）；本插件按 **0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4** 审计并适配，覆盖 0.2.0/0.2.1/0.2.2 各中间 RC（含 0.2.2-rc.1 / rc.2 / rc.3 / rc.4）。
 
 | DSH | 设置导航图标 | 配置表单 | 通知/审批 |
 |---|---|---|---|
+| 0.3.0-rc.4 | 原生 `settings.section.icon` | `configForms` + `volatile` 字段 | 与 rc.3 一致；仅 Bash 工具可选 `description` 处理与终端卡片展示变化 |
 | 0.3.0-rc.3 | 原生 `settings.section.icon` | `configForms` + `volatile` 字段 | 与 rc.2 一致；审批/提问事件不变；仅新增超时自动拒绝的 UI 倒计时 |
 | 0.3.0-rc.2 | 原生 `settings.section.icon` | `configForms` + `volatile` 字段 | 与 rc.1 一致；无插件相关接口变化 |
 | 0.3.0-rc.1 | 原生 `settings.section.icon` | `configForms` + `volatile` 字段 | 路由鉴权改由 web-server `auth` 负责；审批/提问事件不变 |
@@ -58,14 +59,15 @@ DSH 目前以 RC 形式发布（`0.2.x-rc.x`、`0.3.0-rc.x`）；本插件按 **
 
 适配要点：
 
-- peer 范围放宽为 `@deepseek-ai/cordis ^4.0.0`、`@deepseek-ai/schemastery ^3.18.0`，兼容 0.2.0 的 cordis `~4.0.4` / schemastery `~3.18.4`、0.2.2 的 cordis `~4.1.0` / schemastery `~3.19.0`、0.3.0-rc.1 / rc.2 的 cordis 4.2.0 / schemastery 3.20.0，以及 0.3.0-rc.3 的 cordis 4.2.1 / schemastery 3.20.1。
+- peer 范围放宽为 `@deepseek-ai/cordis ^4.0.0`、`@deepseek-ai/schemastery ^3.18.0`，兼容 0.2.0 的 cordis `~4.0.4` / schemastery `~3.18.4`、0.2.2 的 cordis `~4.1.0` / schemastery `~3.19.0`、0.3.0-rc.1 / rc.2 的 cordis 4.2.0 / schemastery 3.20.0，以及 0.3.0-rc.3 / rc.4 的 cordis 4.2.1 / schemastery 3.20.1。
 - 宿主版本要求通过 `package.json` 的 `engines.dsh: >=0.2.0-rc.2 <0.4.0-0` 声明（顶层优先于 `dsh.engines.dsh`），插件市场据此显示 DSH 版本要求。
-- 已按 0.2.2 与 0.3.0 两条版本线核对其插件相关接口：`approval/request` 与结果词表、`user-questions/request`、`agent/status|error|disposed`、`sessionTitle.get`、`connection.requestRejection`（0.2.x）/ web-server 路由 `auth` 与 `connection.admit`（0.3.0）、`typertGateway.hasLiveClient`、`configForms.get/mutate/whileServed`、`settings.section` 与 volatile 表单过滤（含 0.3.0-rc.2 与 0.3.0-rc.3）。
+- 已按 0.2.2 与 0.3.0 两条版本线核对其插件相关接口：`approval/request` 与结果词表、`user-questions/request`、`agent/status|error|disposed`、`sessionTitle.get`、`connection.requestRejection`（0.2.x）/ web-server 路由 `auth` 与 `connection.admit`（0.3.0）、`typertGateway.hasLiveClient`、`configForms.get/mutate/whileServed`、`settings.section` 与 volatile 表单过滤（含 0.3.0-rc.2、0.3.0-rc.3 与 0.3.0-rc.4）。
 - 0.3.0-rc.1 移除了 `connection.requestRejection`，HTTP 路由改为声明 `auth: 'required'` 并由宿主执行准入检查；插件在旧接口存在时保留旧校验，否则交给路由规则，因此两条版本线都能工作。
 - 0.3.0-rc.1 给 `user-questions/request` 增加 `wait`、给提问增加 `intent`（`plan-review` / `approval`）展示提示、给审批增加 `displayReason`；均为增量变化，通知文案与 `allowed-once` / `rejected` 结果词表不变。
 - 0.2.2-rc.2/rc.3 仅有向后兼容变化：`settings.section` 上下文的 `openSettings` 增加可选 `sectionId`、`ui-approval` 插槽增加可选 `warning` 字段、user-questions 放宽历史普通 fork 提问；approval/question 事件与结果词表未变。
 - 0.3.0-rc.2 为 68 个提交的增量版本；与插件相关的接口文件与 rc.1 完全一致，无需改代码。上游变化是 CUA bundle 退休/迁移与插件管理器插槽新增（`plugins.item.control`、`openItem`），不涉及通知、审批、提问或设置契约。
 - 0.3.0-rc.3 为 98 个提交的增量版本；插件相关的事件、审批/提问请求与设置契约与 rc.2 一致，无需改代码。上游变化是 CUA 默认启用、审批/提问客户端自动拒绝倒计时 UI 与 cordis 4.2.1 / schemastery 3.20.1 版本升级。
+- 0.3.0-rc.4 为 4 个提交的增量版本；完整 tag 对比共 462 个变更路径，绝大多数是 package.json 版本号，非 package.json 仅 12 个（Bash 工具可选 `description` 处理与终端卡片展示变化）。插件相关的事件、审批/提问请求、设置与路由契约与 rc.3 一致，无需改运行时代码。cordis 4.2.1 / schemastery 3.20.1 与 rc.3 相同。
 - 0.2.2-rc.4 为修复版本（模型异常响应、LiveShare 桌面端创建分享），与插件相关的接口文件逐项比对与 rc.3 一致，无需改代码。
 - 0.2.2-rc.5 为体验优化版本（DeepSeek 模型使用服务端搜索、不计次收费），与插件相关的接口文件逐项比对与 rc.4 一致，无需改代码。
 - `displayReason` 在 0.2.x 是 `{ en, zh, ... }` 本地化对象（不是字符串）；插件会按当前界面语言取值。
@@ -135,7 +137,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.0-rc.2.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.0-rc.3.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```

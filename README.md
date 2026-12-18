@@ -45,10 +45,11 @@ The DeepSeek Harness desktop app ships Windows and macOS installers; this plugin
 
 ## DSH compatibility
 
-DSH currently ships as release candidates (`0.2.x-rc.x`, `0.3.0-rc.x`); this plugin was audited and adapted against **0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3**, covering the intermediate RCs of 0.2.0/0.2.1/0.2.2 (including 0.2.2-rc.1, rc.2, rc.3 and rc.4).
+DSH currently ships as release candidates (`0.2.x-rc.x`, `0.3.0-rc.x`); this plugin was audited and adapted against **0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4**, covering the intermediate RCs of 0.2.0/0.2.1/0.2.2 (including 0.2.2-rc.1, rc.2, rc.3 and rc.4).
 
 | DSH | Settings nav icon | Config form | Notifications/approvals |
 |---|---|---|---|
+| 0.3.0-rc.4 | native `settings.section.icon` | `configForms` + `volatile` fields | same as rc.3; Bash tool optional `description` handling and terminal-card display changes only |
 | 0.3.0-rc.3 | native `settings.section.icon` | `configForms` + `volatile` fields | same as rc.2; approval/question events unchanged; UI additions for auto-reject countdown only |
 | 0.3.0-rc.2 | native `settings.section.icon` | `configForms` + `volatile` fields | same as rc.1; no plugin-facing changes |
 | 0.3.0-rc.1 | native `settings.section.icon` | `configForms` + `volatile` fields | route admission via web-server `auth`; approval/question events unchanged |
@@ -58,14 +59,15 @@ DSH currently ships as release candidates (`0.2.x-rc.x`, `0.3.0-rc.x`); this plu
 
 Adaptation notes:
 
-- Peer ranges were widened to `@deepseek-ai/cordis ^4.0.0` and `@deepseek-ai/schemastery ^3.18.0`, covering cordis `~4.0.4` / schemastery `~3.18.4` in 0.2.0, cordis `~4.1.0` / schemastery `~3.19.0` in 0.2.2, cordis 4.2.0 / schemastery 3.20.0 in 0.3.0-rc.1 and 0.3.0-rc.2, and cordis 4.2.1 / schemastery 3.20.1 in 0.3.0-rc.3.
+- Peer ranges were widened to `@deepseek-ai/cordis ^4.0.0` and `@deepseek-ai/schemastery ^3.18.0`, covering cordis `~4.0.4` / schemastery `~3.18.4` in 0.2.0, cordis `~4.1.0` / schemastery `~3.19.0` in 0.2.2, cordis 4.2.0 / schemastery 3.20.0 in 0.3.0-rc.1 and 0.3.0-rc.2, and cordis 4.2.1 / schemastery 3.20.1 in 0.3.0-rc.3 and 0.3.0-rc.4.
 - Host requirement is declared in `package.json` as `engines.dsh: >=0.2.0-rc.2 <0.4.0-0` (top-level `engines.dsh` wins over `dsh.engines.dsh`); the plugin market reads it and shows the DSH range on the plugin card.
-- `approval/request` and its result vocabulary, `user-questions/request`, `agent/status|error|disposed`, `sessionTitle.get`, `connection.requestRejection` (0.2.x) / web-server route `auth` with `connection.admit` (0.3.0), `typertGateway.hasLiveClient`, `configForms.get/mutate/whileServed`, `settings.section` and volatile form filtering were checked against the 0.2.2 and 0.3.0 lines (including 0.3.0-rc.2 and 0.3.0-rc.3).
+- `approval/request` and its result vocabulary, `user-questions/request`, `agent/status|error|disposed`, `sessionTitle.get`, `connection.requestRejection` (0.2.x) / web-server route `auth` with `connection.admit` (0.3.0), `typertGateway.hasLiveClient`, `configForms.get/mutate/whileServed`, `settings.section` and volatile form filtering were checked against the 0.2.2 and 0.3.0 lines (including 0.3.0-rc.2, 0.3.0-rc.3 and 0.3.0-rc.4).
 - 0.3.0-rc.1 removes `connection.requestRejection`; HTTP routes now declare their admission rule (`auth: 'required'`) and the Host enforces it. The plugin keeps the legacy connection guard when it exists and otherwise relies on the route rule, so both lines keep working.
 - 0.3.0-rc.1 adds `wait` to `user-questions/request`, the `intent` presentation hint (`plan-review` / `approval`) and `displayReason` on approvals; all changes are additive, so notification copy and the `allowed-once` / `rejected` outcomes are unchanged.
 - 0.2.2-rc.2/rc.3 changed only backward-compatible surface: the `settings.section` context's `openSettings` accepts an optional `sectionId`, `ui-approval` slots gained an optional `warning` field, and user-questions now permits historical ordinary forks to ask; no approval/question event or result vocabulary changed.
 - 0.3.0-rc.2 is a 68-commit increment; every plugin-facing interface file is unchanged versus rc.1, so no code change was required. Upstream changes are the CUA bundle retirement/migration and plugin-manager slot additions (`plugins.item.control`, `openItem`), none of which touch notification, approval, question or settings contracts.
 - 0.3.0-rc.3 is a 98-commit increment; plugin-facing event, approval/question request and settings contracts are unchanged versus rc.2, so no code change was required. Upstream changes are CUA default enablement, approval/question client auto-reject countdown UI additions, and version bumps to cordis 4.2.1 / schemastery 3.20.1.
+- 0.3.0-rc.4 is a 4-commit increment; 462 paths changed in the full tag-to-tag diff, almost all package.json version bumps, with only 12 non-package.json files (Bash tool optional `description` handling and terminal-card display changes). Plugin-facing event, approval/question request, settings and route contracts are unchanged versus rc.3, so no runtime code change was required. cordis 4.2.1 / schemastery 3.20.1 are unchanged from rc.3.
 - 0.2.2-rc.4 is a bug-fix release (unexpected model responses, LiveShare desktop share creation); every plugin-facing file audited unchanged versus rc.3, so no code change was required.
 - 0.2.2-rc.5 is an improvement release (DeepSeek models use server-side search with no per-search charge); every plugin-facing file audited unchanged versus rc.4, so no code change was required.
 - `displayReason` is a localized `{ en, zh, ... }` object in 0.2.x (not a string); the plugin picks the value for the current UI language.
@@ -136,7 +138,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ```powershell
 # Run from an extracted checkout; the command is also installed as dsh-notify-lifecycle.
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.0-rc.2.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.0-rc.3.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
