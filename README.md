@@ -138,7 +138,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ```powershell
 # Run from an extracted checkout; the command is also installed as dsh-notify-lifecycle.
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.1-rc.2.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.0.1.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```

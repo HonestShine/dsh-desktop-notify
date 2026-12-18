@@ -7,31 +7,26 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [4.0.1-rc.2] - 2026-12-18
+## [4.0.1] - 2026-12-18
 
-仅预览：恢复活动窗口下的交互提示音。只通过 GitHub 预发布附件分发，不将此版本发布到 npm。
+正式补丁版：合并尚未发布的 4.0.1 预览线中的 Windows 控制台闪窗修复与前台交互提示音修复。已发布到 GitHub Releases 与 npm：`@honorshine/dsh-desktop-notify@4.0.1`。
 
-### 修复
+### 兼容性
 
-- 当 DSH 位于前台时，权限确认、提问瀑布及程序化 `ask_user_question` 也会播放已配置的交互提示音，不再由通知前台抑制或通知开关吞掉。提示音仍受插件总开关及自身的 `attention.enabled` / `attention.mode` 控制；提问先去重再提示，并保留既有的 800ms 节流和避免双响的通知铃声静音逻辑。Windows 与 macOS 共用同一 Host 处理器；macOS 仅通过模拟平台验证，未在真实 Mac 实机验证。
-
-### 验证
-
-- 94 项自动化测试：61 项单元/服务测试、17 项 Windows 原生生命周期测试、16 项 macOS 契约测试。新增 6 项真实服务处理器回归测试，在 `win32` 与 `darwin` 两条检测路径下覆盖前台审批、提问瀑布、程序化提问、通知开关独立性、静音/关闭提示音模式、去重、节流及后台通知铃声。Windows 原生生命周期测试在版本提升后复跑，确认既有协议与启动器覆盖；macOS 仍仅由契约测试覆盖。
-
-## [4.0.1-rc.1] - 2026-12-18
-
-仅预览：修复 Windows 通知协议触发控制台窗口的问题。只通过 GitHub 预发布附件分发，不将此版本发布到 npm。
+- 运行时兼容性与 `4.0.0` 相同。宿主要求保持 `engines.dsh: >=0.2.0-rc.2 <0.4.0-0`；peer 范围保持 `@deepseek-ai/cordis ^4.0.0` 与 `@deepseek-ai/schemastery ^3.18.0`。
+- 支持平台仅 Windows 与 macOS（不支持 Linux；DSH Web 不是目标）。macOS 行为通过模拟平台与 `launchctl` 的契约测试验证，未在真实 Mac 主机上验证。
+- 包与生命周期 CLI 版本为 `4.0.1`。
 
 ### 修复
 
+- 当 DSH 位于前台时，权限确认、提问瀑布及程序化 `ask_user_question` 也会播放已配置的交互提示音，不再由通知前台抑制或通知开关吞掉。提示音仍受插件总开关及自身的 `attention.enabled` / `attention.mode` 控制；提问先去重再提示，并保留既有的 800ms 节流和避免双响的通知铃声静音逻辑。Windows 与 macOS 共用同一 Host 处理器。
 - Windows `dshnotify:` 协议改为通过 GUI 子系统 `wscript.exe` 和严格校验的固定启动垫片注册，不再直接注册控制台子系统 PowerShell 命令。垫片只接受规范的协议动作，以隐藏窗口启动稳定入口，不执行 URI 内容，也不经过 shell。
 - 协议注册、心跳、通知和音效使用的 PowerShell 子进程统一附加隐藏窗口参数并禁止 shell 解释。固定允许的通知设置与 DSH 聚焦 URI 改由 `rundll32.exe` 启动，不再通过 shell 启动 PowerShell 或 `cmd.exe`。
 - 部署并核对稳定入口旁的启动垫片，识别官方 4.0.0 控制台注册以完成迁移；拒绝覆盖、删除或清理被修改或外来的启动文件。垫片部署失败不会破坏现有归属或文件。
 
 ### 验证
 
-- 88 项自动化测试：55 项单元测试、17 项 Windows 原生生命周期测试、16 项 macOS 契约测试。Windows 原生覆盖包括真实 `wscript.exe` → 隐藏 PowerShell 的动作投递、官方 4.0.0 注册迁移和被修改启动文件的拒绝；macOS 本轮仍仅由契约测试覆盖。
+- 全部 94 项自动化测试在本机 Windows 通过：61 项单元/服务测试、17 项 Windows 原生生命周期测试、16 项 macOS 契约测试。6 项服务处理器回归测试在 `win32` 与 `darwin` 两条检测路径下覆盖前台审批、提问瀑布、程序化提问、通知开关独立性、静音/关闭提示音模式、去重、节流及后台通知铃声。Windows 原生覆盖还包括版本提升后真实 `wscript.exe` → 隐藏 PowerShell 的动作投递、官方 4.0.0 注册迁移和被修改启动文件的拒绝；macOS 仍仅由契约测试覆盖。
 
 ## [4.0.0] - 2026-12-18
 

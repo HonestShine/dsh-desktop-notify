@@ -7,31 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
-## [4.0.1-rc.2] - 2026-12-18
+## [4.0.1] - 2026-12-18
 
-Preview only: restore the interaction cue in focused windows. Distributed as a GitHub prerelease artifact only; do not publish this version to npm.
+Stable patch release: consolidates the Windows console-window remediation and focused-window interaction-cue fixes from the unpublished 4.0.1 preview line. Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.0.1`.
 
-### Fixed
+### Compatibility
 
-- Play the configured interaction cue for approvals, question-waterfall requests and programmatic `ask_user_question` calls while DSH is focused, even when toast notifications are suppressed or their switches are off. The cue is still controlled by the plugin master switch and its own `attention.enabled` / `attention.mode` settings. Question dedupe runs before cueing, and the existing 800 ms throttle and notification-sound muting are preserved. This affects Windows and macOS through their shared host handler; macOS was verified with a simulated platform, not on a real Mac.
-
-### Verification
-
-- 94 automated tests: 61 unit/service tests, 17 native Windows lifecycle tests and 16 macOS contract tests. Six new service-handler regression tests cover foreground approvals, question waterfalls, programmatic questions, notification-switch independence, silent/disabled cue modes, dedupe, throttling and background notification sounds on both `win32` and `darwin` detection paths. The native Windows lifecycle run verifies the existing protocol/launcher coverage after the version bump. macOS remains contract-tested only.
-
-## [4.0.1-rc.1] - 2026-12-18
-
-Preview only: Windows console-window remediation. Distributed as a GitHub prerelease artifact only; do not publish this version to npm.
+- Runtime compatibility is unchanged from `4.0.0`. Host requirement remains `engines.dsh: >=0.2.0-rc.2 <0.4.0-0`; peer ranges remain `@deepseek-ai/cordis ^4.0.0` and `@deepseek-ai/schemastery ^3.18.0`.
+- Supported platforms are Windows and macOS only (Linux is unsupported; DSH Web is not a target). macOS behavior is validated by contract tests with a simulated platform and `launchctl`, not on a real Mac host.
+- The package and lifecycle CLI version are `4.0.1`.
 
 ### Fixed
 
+- Restore the configured interaction cue for approvals, question-waterfall requests and programmatic `ask_user_question` calls while DSH is focused, even when toast notifications are suppressed or their switches are off. The cue is still controlled by the plugin master switch and its own `attention.enabled` / `attention.mode` settings. Question dedupe runs before cueing, and the existing 800 ms throttle and notification-sound muting are preserved. Windows and macOS share this host handler.
 - Register the Windows `dshnotify:` protocol through the GUI-subsystem `wscript.exe` and a strict, fixed launcher instead of a console-subsystem PowerShell command. The launcher accepts only canonical protocol actions and starts the stable entry with a hidden window; it never evaluates URI content or uses a shell.
 - Run PowerShell children used for protocol registration, heartbeat, toasts and sounds with hidden-window options and without shell interpretation. Launch the fixed notification-settings and DSH-focus URIs through `rundll32.exe` instead of shell-launched PowerShell or `cmd.exe`.
 - Deploy and verify the launcher alongside the stable entry, recognize the official 4.0.0 console registration for migration, and refuse to overwrite, delete or clean up a modified/foreign launcher. A failed launcher deployment leaves existing ownership and files unchanged.
 
 ### Verification
 
-- 88 automated tests: 55 unit, 17 native Windows lifecycle and 16 macOS contract tests. Native Windows coverage includes real `wscript.exe` → hidden PowerShell action delivery, migration from the official 4.0.0 registration and modified-launcher refusal. macOS remains covered by contract tests only.
+- All 94 automated tests pass on this Windows host: 61 unit/service tests, 17 native Windows lifecycle tests and 16 macOS contract tests. Six service-handler regression tests cover foreground approvals, question waterfalls, programmatic questions, notification-switch independence, silent/disabled cue modes, dedupe, throttling and background notification sounds on both `win32` and `darwin` detection paths. Native Windows coverage includes real `wscript.exe` → hidden PowerShell action delivery, migration from the official 4.0.0 registration and modified-launcher refusal after the version bump. macOS remains contract-tested only.
 
 ## [4.0.0] - 2026-12-18
 
