@@ -7,13 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
-## [Unreleased]
+## [4.0.2] - 2026-12-20
+
+Stable patch release: consolidates the protocol ownership hardening, focus-aware interaction routing and plain-reminder delivery fix. Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.0.2`.
+
+### Compatibility
+
+- Runtime compatibility is unchanged from `4.0.1`. Host requirement remains `engines.dsh: >=0.2.0-rc.2 <0.4.0-0`; peer ranges remain `@deepseek-ai/cordis ^4.0.0` and `@deepseek-ai/schemastery ^3.18.0`.
+- Supported platforms remain Windows and macOS only (Linux is unsupported; DSH Web is not a target). macOS behavior is validated by contract tests with a simulated platform and `launchctl`, not on a real Mac host.
+- The package and lifecycle CLI version are `4.0.2`.
 
 ### Fixed
 
 - Keep non-interactive reminders working when there is no interactive action protocol: interactive toasts bind action tokens to the verified generation, while plain notifications use their own single-use token and the configured notification sound.
 - Route interaction prompts strictly by DSH focus: approvals, question-waterfall requests and programmatic `ask_user_question` calls play the configured interaction cue only while a fresh DSH client reports focus. In the background, they use a notification with the configured notification sound instead of the interaction cue. Disabled or silent interaction cues do not play notification sound in the foreground, and background notification settings remain independent.
 - Make protocol ownership authoritative instead of electing a winner by heartbeat timestamps. The native broker writes a single ownership record under its registration lock; a runtime registration must hold a valid ticket for the current process, and heartbeat renewal keeps only that verified owner active. A transient heartbeat-file disappearance, event-loop pause or clock skew can no longer make a healthy owner revoke itself because another generation appears newer.
+
+### Verification
+
+- All 100 automated tests pass on this Windows host: 57 unit/service tests, 9 focus and attention-routing tests, 18 native Windows lifecycle tests and 16 macOS contract tests. Native coverage includes exclusive protocol ownership, heartbeat renewal, generation-scoped rollback and real hidden PowerShell action delivery. macOS remains contract-tested only.
+- A real isolated DSH session on this Windows host verified the user-visible audio split: a background programmatic question used the notification path and configured notification sound, while a foreground question used only the interaction cue and suppressed the toast. The same session exposed the plain-reminder protocol regression covered above before the final fix was validated.
+- Modified JavaScript passed `node --check`, modified PowerShell passed parser validation, and `git diff --check` passed.
 
 ## [4.0.1] - 2026-12-18
 
