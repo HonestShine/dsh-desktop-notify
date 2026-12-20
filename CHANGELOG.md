@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [Unreleased]
+
+### Fixed
+
+- Keep non-interactive reminders working when there is no interactive action protocol: interactive toasts bind action tokens to the verified generation, while plain notifications use their own single-use token and the configured notification sound.
+- Route interaction prompts strictly by DSH focus: approvals, question-waterfall requests and programmatic `ask_user_question` calls play the configured interaction cue only while a fresh DSH client reports focus. In the background, they use a notification with the configured notification sound instead of the interaction cue. Disabled or silent interaction cues do not play notification sound in the foreground, and background notification settings remain independent.
+- Make protocol ownership authoritative instead of electing a winner by heartbeat timestamps. The native broker writes a single ownership record under its registration lock; a runtime registration must hold a valid ticket for the current process, and heartbeat renewal keeps only that verified owner active. A transient heartbeat-file disappearance, event-loop pause or clock skew can no longer make a healthy owner revoke itself because another generation appears newer.
+
 ## [4.0.1] - 2026-12-18
 
 Stable patch release: consolidates the Windows console-window remediation and focused-window interaction-cue fixes from the unpublished 4.0.1 preview line. Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.0.1`.

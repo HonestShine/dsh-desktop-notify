@@ -26,40 +26,36 @@ try {
   $leases = Join-Path $root 'generations'
   $leaseInfo = Get-Item -LiteralPath $leases -Force -ErrorAction Stop
   if (($leaseInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or -not $leaseInfo.PSIsContainer) { exit 7 }
+  $ownerFile = Join-Path $root 'owner.json'
 
   $winner = ''
-  # A live owner replaces its heartbeat by rename. Windows can briefly expose
-  # neither name to a concurrent reader, so retry only that transient miss.
+  # The broker writes one authoritative owner record while holding its registry
+  # lock. Heartbeats only advertise that owner's liveness; they never elect it.
   for ($attempt = 0; $attempt -lt 3 -and $winner.Length -eq 0; $attempt++) {
-    if ($attempt -gt 0) { Start-Sleep -Milliseconds 15 }
+    if ($attempt -gt 0) { Start-Sleep -Milliseconds 20 }
+    $ownerInfo = Get-Item -LiteralPath $ownerFile -Force -ErrorAction SilentlyContinue
+    if ($null -eq $ownerInfo -or $ownerInfo.PSIsContainer -or $ownerInfo.Length -gt 1024 -or ($ownerInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+    try { $owner = [IO.File]::ReadAllText($ownerFile) | ConvertFrom-Json } catch { continue }
+    if ($null -eq $owner -or [string]$owner.schema -cne 'dsh-desktop-notify.owner.v1' -or [string]$owner.generation -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$') { continue }
+    $ownerGeneration = [guid]::Parse([string]$owner.generation).ToString('D')
+    $ownerPid = 0
+    if (-not [int]::TryParse([string]$owner.pid, [ref]$ownerPid) -or $ownerPid -le 0) { continue }
+    $beatFile = Join-Path $leases ($ownerGeneration + '.json')
+    $file = Get-Item -LiteralPath $beatFile -Force -ErrorAction SilentlyContinue
+    if ($null -eq $file -or $file.PSIsContainer -or $file.Length -gt 1024 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+    try { $beat = [IO.File]::ReadAllText($beatFile) | ConvertFrom-Json } catch { continue }
+    if ($null -eq $beat -or $beat.version -ne 1 -or [string]$beat.generation -ine $ownerGeneration) { continue }
+    $expires = 0.0
+    if (-not [double]::TryParse([string]$beat.expiresAt, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$expires)) { continue }
+    $pidValue = 0
+    if (-not [int]::TryParse([string]$beat.pid, [ref]$pidValue) -or $pidValue -ne $ownerPid) { continue }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $bestClaim = [double]::MaxValue
-    foreach ($file in @(Get-ChildItem -LiteralPath $leases -File -ErrorAction SilentlyContinue)) {
-      if ($file.Name -notmatch '^([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$') { continue }
-      $name = $Matches[1]
-      if ($file.Length -gt 1024 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-      try { $beat = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
-      if ($null -eq $beat -or $beat.version -ne 1 -or [string]$beat.generation -ine $name) { continue }
-      $expires = 0.0
-      if (-not [double]::TryParse([string]$beat.expiresAt, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$expires)) { continue }
-      $pidValue = 0
-      if (-not [int]::TryParse([string]$beat.pid, [ref]$pidValue) -or $pidValue -le 0) { continue }
-      if ($expires -le $now -or $expires -gt ($now + 86400000)) { continue }
-      $claimed = 0.0
-      if ($null -ne $beat.claimedAt) {
-        if (-not [double]::TryParse([string]$beat.claimedAt, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$claimed)) { continue }
-        if ($claimed -lt 0 -or $claimed -gt ($now + 60000)) { continue }
-      }
-      # First admitted claimant keeps ownership across heartbeats. A newly
-      # started process cannot steal routing merely by drawing a smaller UUID.
-      if ($claimed -lt $bestClaim -or ($claimed -eq $bestClaim -and ($winner.Length -eq 0 -or [string]::CompareOrdinal($name, $winner) -lt 0))) {
-        $winner = $name
-        $bestClaim = $claimed
-      }
-    }
+    if ($expires -le $now -or $expires -gt ($now + 86400000)) { continue }
+    $winner = $ownerGeneration
   }
   $activationText = $activation.ToString('D')
-  if ($winner.Length -eq 0 -or $winner -ine $activationText) { exit 8 }
+  if ($winner.Length -eq 0) { exit 10 }
+  if ($winner -ine $activationText) { exit 8 }
 
   $inbox = Join-Path (Join-Path $root 'inbox') $winner
   $inboxInfo = Get-Item -LiteralPath $inbox -Force -ErrorAction Stop

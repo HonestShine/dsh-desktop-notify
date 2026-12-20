@@ -630,14 +630,14 @@ export default class DesktopNotifyService extends Service {
   }
 
   /**
-   * Play the interaction cue when the agent needs the user. Independent of
-   * window focus: an approval or a question must be audible even while the app
-   * is in the foreground, where the in-app panel shows no sound of its own.
-   * @returns {boolean} True when the cue is enabled, so no notification sound should double it.
+   * Play the interaction cue only while a fresh DSH client reports focus.
+   * When DSH is in the background, the notification path carries the sound.
+   * @returns {boolean} True only when the foreground interaction cue owns the sound.
    */
   #cueAttention() {
     if (!this.config.enabled || !this.config.attention.enabled) return false
     if (this.config.attention.mode === 'none') return false
+    if (!this.presence.isPresent()) return false
     const now = Date.now()
     if (now - this.lastCueAt >= 800) {
       this.lastCueAt = now

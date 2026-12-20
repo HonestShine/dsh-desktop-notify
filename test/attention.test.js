@@ -195,18 +195,68 @@ test('attention switches and silent mode never suppress background notifications
   }
 })
 
-test('an enabled cue silences only the notification sounds for shown toasts', async () => {
+for (const platform of ['win32', 'darwin']) {
+  test(`${platform}: background approval, question waterfall and PTC use notification sound instead of the interaction cue`, async () => {
+    const h = harness(platform)
+    try {
+      h.service.presence.update({ clientId: 'foreground', focused: false })
+      await h.handlers.get('approval/request')[0](approval(), h.next)
+      await h.handlers.get('user-questions/request')[0](question(), h.next)
+      await flush()
+      assert.equal(h.calls.attention.length, 0)
+      assert.equal(h.calls.sound.length, 2)
+      assert.equal(h.calls.toasts.length, 2)
+      assert.equal(h.calls.toasts[0].silent, false)
+      assert.equal(h.calls.toasts[1].silent, false)
+
+      const payload = ptc('Proceed in the background?', 'q2')
+      for (const event of ['tool/ptc-dispatch-start', 'tool/ptc-dispatch']) {
+        await h.handlers.get(event)[0](payload)
+      }
+      await flush()
+      assert.equal(h.calls.attention.length, 0)
+      assert.equal(h.calls.sound.length, 3)
+      assert.equal(h.calls.toasts.length, 3)
+      assert.equal(h.calls.toasts[2].silent, false)
+    } finally {
+      h.close()
+    }
+  })
+}
+
+test('foreground prompts never play notification sound when the interaction cue is disabled', async () => {
+  for (const attention of [{ enabled: false }, { enabled: true, mode: 'none' }]) {
+    const h = harness('win32', { attention })
+    try {
+      assert.equal(await h.handlers.get('approval/request')[0](approval(), h.next), 'delegated')
+      await h.handlers.get('user-questions/request')[0](question(), h.next)
+      await flush()
+      assert.equal(h.calls.attention.length, 0)
+      assert.equal(h.calls.sound.length, 0)
+      assert.equal(h.calls.toasts.length, 0)
+    } finally {
+      h.close()
+    }
+  }
+})
+
+test('a prompt arriving after focus is lost switches from the cue to notification sound', async () => {
   const h = harness('win32')
   try {
-    h.service.presence.update({ clientId: 'foreground', focused: false })
     await h.handlers.get('approval/request')[0](approval(), h.next)
-    await h.handlers.get('user-questions/request')[0](question(), h.next)
     await flush()
     assert.equal(h.calls.attention.length, 1)
     assert.equal(h.calls.sound.length, 0)
-    assert.equal(h.calls.toasts.length, 2)
-    assert.equal(h.calls.toasts[0].silent, true)
-    assert.equal(h.calls.toasts[1].silent, true)
+    assert.equal(h.calls.toasts.length, 0)
+
+    h.service.lastCueAt = 0
+    h.service.presence.update({ clientId: 'foreground', focused: false })
+    await h.handlers.get('user-questions/request')[0](question('Still there?', 'q2'), h.next)
+    await flush()
+    assert.equal(h.calls.attention.length, 1)
+    assert.equal(h.calls.sound.length, 1)
+    assert.equal(h.calls.toasts.length, 1)
+    assert.equal(h.calls.toasts[0].silent, false)
   } finally {
     h.close()
   }

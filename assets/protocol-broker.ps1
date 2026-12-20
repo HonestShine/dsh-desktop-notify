@@ -9,13 +9,16 @@ param(
   [string]$Generation = '',
   [string]$RegistryPath = 'Software\Classes\dshnotify',
   [string]$ExpectedHash = '',
-  [string]$SnapshotFile = ''
+  [string]$SnapshotFile = '',
+  [int]$OwnerPid = 0,
+  [int]$LeaseMs = 6000
 )
 
 $ErrorActionPreference = 'Stop'
 $schema = 'dsh-desktop-notify.protocol.v1'
 $marker = '# dsh-desktop-notify protocol entry v1'
 $launcherMarker = "' dsh-desktop-notify protocol launcher v1"
+$ownerSchema = 'dsh-desktop-notify.owner.v1'
 $result = [ordered]@{ ok = $false; removed = $false; state = 'failed'; reason = '' }
 $lock = $null
 
@@ -57,6 +60,94 @@ function Same-Bytes([byte[]]$left, [byte[]]$right) {
   if ($left.Length -ne $right.Length) { return $false }
   for ($i = 0; $i -lt $left.Length; $i++) { if ($left[$i] -ne $right[$i]) { return $false } }
   return $true
+}
+
+function Get-OwnerRecordSnapshot {
+  $path = Join-Path $StateRoot 'owner.json'
+  if (-not [IO.File]::Exists($path)) { return '' }
+  $item = Get-Item -LiteralPath $path -Force
+  if ($item.PSIsContainer -or $item.Length -gt 1024 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'protocol owner record is not a regular bounded file' }
+  return [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
+}
+
+function Restore-OwnerRecord([string]$snapshot) {
+  $path = Join-Path $StateRoot 'owner.json'
+  if ($snapshot.Length -eq 0) {
+    if (-not [IO.File]::Exists($path)) { return }
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'protocol owner record is not a regular file' }
+    [IO.File]::Delete($path)
+    return
+  }
+  $bytes = [Convert]::FromBase64String($snapshot)
+  $temp = Join-Path $StateRoot ('.owner.' + [guid]::NewGuid().ToString('N') + '.tmp')
+  $backup = Join-Path $StateRoot ('.owner.' + [guid]::NewGuid().ToString('N') + '.bak')
+  try {
+    [IO.File]::WriteAllBytes($temp, $bytes)
+    if ([IO.File]::Exists($path)) { [IO.File]::Replace($temp, $path, $backup) } else { [IO.File]::Move($temp, $path) }
+  } finally {
+    if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+  }
+}
+
+function Write-OwnerRecord {
+  $path = Join-Path $StateRoot 'owner.json'
+  if ([IO.File]::Exists($path)) {
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'protocol owner record is not a regular file' }
+  }
+  $json = ([ordered]@{ schema = $ownerSchema; generation = $Generation.ToLowerInvariant(); pid = $OwnerPid } | ConvertTo-Json -Compress)
+  $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($json)
+  $temp = Join-Path $StateRoot ('.owner.' + [guid]::NewGuid().ToString('N') + '.tmp')
+  $backup = Join-Path $StateRoot ('.owner.' + [guid]::NewGuid().ToString('N') + '.bak')
+  try {
+    [IO.File]::WriteAllBytes($temp, $bytes)
+    if ([IO.File]::Exists($path)) { [IO.File]::Replace($temp, $path, $backup) } else { [IO.File]::Move($temp, $path) }
+  } finally {
+    if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+  }
+}
+
+function Remove-OwnerRecord([string]$OnlyGeneration = '') {
+  $path = Join-Path $StateRoot 'owner.json'
+  if (-not [IO.File]::Exists($path)) { return }
+  $item = Get-Item -LiteralPath $path -Force
+  if ($item.PSIsContainer -or $item.Length -gt 1024 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'protocol owner record is not a regular bounded file' }
+  if ($OnlyGeneration.Length -gt 0) {
+    try { $record = [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { return }
+    if ($null -eq $record -or [string]$record.schema -cne $ownerSchema -or [string]$record.generation -ine $OnlyGeneration) { return }
+  }
+  [IO.File]::Delete($path)
+}
+
+function Write-OwnerHeartbeat {
+  $target = Join-Path (Join-Path $StateRoot 'generations') ($Generation.ToLowerInvariant() + '.json')
+  if ([IO.File]::Exists($target)) {
+    $item = Get-Item -LiteralPath $target -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'protocol heartbeat is not a regular file' }
+  }
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $json = ([ordered]@{ version = 1; generation = $Generation.ToLowerInvariant(); pid = $OwnerPid; claimedAt = $now; expiresAt = $now + $LeaseMs } | ConvertTo-Json -Compress)
+  $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($json)
+  $temp = Join-Path (Join-Path $StateRoot 'generations') ('.heartbeat.' + [guid]::NewGuid().ToString('N') + '.tmp')
+  $backup = $temp + '.bak'
+  try {
+    [IO.File]::WriteAllBytes($temp, $bytes)
+    for ($attempt = 0; ; $attempt++) {
+      try {
+        if ([IO.File]::Exists($target)) { [IO.File]::Replace($temp, $target, $backup) } else { [IO.File]::Move($temp, $target) }
+        break
+      } catch [IO.IOException] {
+        if ($attempt -ge 2) { throw }
+        Start-Sleep -Milliseconds 20
+      }
+    }
+  } finally {
+    if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+  }
 }
 
 # Adds the GUI launcher without replacing any existing file. Returns true only
@@ -320,6 +411,7 @@ try {
         $result.state = 'conflict'; $result.reason = 'snapshot-mismatch-or-unknown-topology'; Emit-Result; exit 0
       }
       Remove-Owned
+      Remove-OwnerRecord
       if ((Inspect).state -ne 'absent') { $result.state = 'failed'; $result.reason = 'snapshot-removal-not-confirmed'; Emit-Result; exit 1 }
       $result.ok = $true; $result.removed = $true; $result.state = 'absent'
       Emit-Result
@@ -336,6 +428,7 @@ try {
     $created = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($RegistryPath)
     if ($null -eq $created) { throw 'could not create restore target' }
     try { Write-SnapshotNode $created $doc.tree } finally { $created.Close() }
+    Remove-OwnerRecord
     $after = Inspect
     $afterText = Get-SnapshotText
     if ($after.state -eq 'conflict' -or (Get-Sha256 $afterText) -cne $ExpectedHash) { $result.state = 'failed'; $result.reason = 'restore-verification-failed'; Emit-Result; exit 1 }
@@ -369,6 +462,7 @@ try {
       }
     }
     Remove-Owned
+    Remove-OwnerRecord
     foreach ($ownedFile in @($entryPath, $launcherPath)) {
       if ([IO.File]::Exists($ownedFile)) { [IO.File]::Delete($ownedFile) }
     }
@@ -386,12 +480,14 @@ try {
       $result.state = 'conflict'; $result.reason = 'owner-or-content-mismatch'; Emit-Result; exit 0
     }
     Remove-Owned
+    Remove-OwnerRecord $Generation
     $result.ok = $true; $result.removed = $true; $result.state = 'absent'
     Emit-Result
     exit 0
   }
 
   if ($Action -eq 'register') {
+    if ($OwnerPid -lt 0 -or ($OwnerPid -gt 0 -and ($LeaseMs -lt 1000 -or $LeaseMs -gt 60000))) { throw 'invalid runtime owner lease' }
     if ($view.state -eq 'conflict') { $result.state = 'conflict'; $result.reason = 'foreign-or-modified'; Emit-Result; exit 0 }
     # Upgrading an installed 0.3.x plugin must retire its known legacy handler.
     # Inspect admits that state only for the exact retired launch command.
@@ -419,6 +515,8 @@ try {
     # Write the ownership record last. A failed update leaves the previous exact owner recoverable.
     $configuration = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RegistryPath, $true)
     $created = $false
+    $ownerBefore = Get-OwnerRecordSnapshot
+    $ownerChanged = $false
     try {
       if ($null -eq $configuration) {
         $configuration = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($RegistryPath)
@@ -433,8 +531,18 @@ try {
       $configuration.SetValue('', 'URL:DSH Notification Actions', [Microsoft.Win32.RegistryValueKind]::String)
       $configuration.SetValue('DSHNotifyOwnership', $meta, [Microsoft.Win32.RegistryValueKind]::String)
       if ($view.state -eq 'legacy') { $configuration.DeleteValue('Owner', $false) }
+      # The native transaction is the single authority for runtime ownership.
+      # Lifecycle bootstrap registrations deliberately leave no runtime ticket.
+      if ($OwnerPid -gt 0) {
+        Write-OwnerHeartbeat
+        Write-OwnerRecord
+      } else {
+        Remove-OwnerRecord
+      }
+      $ownerChanged = $true
       $configuration.Close()
     } catch {
+      if ($ownerChanged) { try { Restore-OwnerRecord $ownerBefore } catch { } }
       if ($null -ne $configuration) { $configuration.Close() }
       if ($view.state -in @('legacy', 'owned')) {
         try {

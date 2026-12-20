@@ -131,6 +131,7 @@ test('GUI launcher hands a protocol action to the stable entry without a shell',
   mkdirSync(path.join(inbox, generation), { recursive: true })
   const now = Date.now()
   writeFileSync(path.join(generations, `${generation}.json`), JSON.stringify({ version: 1, generation, pid: process.pid, expiresAt: now + 60000 }))
+  writeFileSync(path.join(h.stateRoot, 'owner.json'), JSON.stringify({ schema: 'dsh-desktop-notify.owner.v1', generation, pid: process.pid }))
   for (const name of ['protocol-launcher.vbs', 'protocol-entry.ps1']) {
     cpSync(path.join(PACKAGE_DIR, 'assets', name), path.join(h.stateRoot, name))
   }
@@ -145,6 +146,69 @@ test('GUI launcher hands a protocol action to the stable entry without a shell',
   assert.deepEqual(JSON.parse(readFileSync(path.join(inbox, generation, names[0]), 'utf8')), {
     version: 1, generation, token, action: 'allow-once',
   })
+})
+
+test('native runtime ownership is exclusive, survives an expired heartbeat, and is not removed by the former owner', async (t) => {
+  const h = await harness(t)
+  const ownerFile = path.join(h.stateRoot, 'owner.json')
+  const generations = path.join(h.stateRoot, 'generations')
+  const first = OLD_GENERATION
+  const second = '22222222-2222-4222-8222-222222222222'
+
+  // Lifecycle bootstrap installs no runtime owner.
+  assert.equal((await h.controller.native({ action: 'register', generation: first })).state, 'owned')
+  assert.equal(existsSync(ownerFile), false)
+
+  const registered = await h.controller.native({
+    action: 'register', generation: first, ownerPid: process.pid, leaseMs: 1000,
+  })
+  assert.equal(registered.state, 'owned')
+  assert.deepEqual(JSON.parse(readFileSync(ownerFile, 'utf8')), {
+    schema: 'dsh-desktop-notify.owner.v1', generation: first, pid: process.pid,
+  })
+  const firstHeartbeat = JSON.parse(readFileSync(path.join(generations, `${first}.json`), 'utf8'))
+  assert.equal(firstHeartbeat.pid, process.pid)
+  assert.equal(firstHeartbeat.generation, first)
+  assert.ok(firstHeartbeat.expiresAt > Date.now())
+
+  // A live runtime owner cannot be replaced by a different generation.
+  const refused = await h.controller.native({
+    action: 'register', generation: second, ownerPid: process.pid, leaseMs: 5000,
+  })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.state, 'conflict')
+  assert.equal(refused.reason, 'active-other-owner')
+  assert.equal(JSON.parse(readFileSync(ownerFile, 'utf8')).generation, first)
+
+  // Once its lease has expired, the native broker may transfer ownership.
+  await new Promise((resolve) => setTimeout(resolve, 1100))
+  const takeover = await h.controller.native({
+    action: 'register', generation: second, ownerPid: process.pid, leaseMs: 5000,
+  })
+  assert.equal(takeover.state, 'owned')
+  assert.equal(JSON.parse(readFileSync(ownerFile, 'utf8')).generation, second)
+
+  // Even a newly written, newer-looking heartbeat for the old generation does
+  // not steal action routing from the native owner record.
+  writeFileSync(path.join(generations, `${first}.json`), JSON.stringify({
+    version: 1, generation: first, pid: process.pid, claimedAt: Date.now() + 1000, expiresAt: Date.now() + 60_000,
+  }))
+  const inbox = path.join(h.stateRoot, 'inbox')
+  mkdirSync(path.join(inbox, second), { recursive: true })
+  const token = '33333333-3333-4333-8333-333333333333'
+  const launch = (generation) => spawnSync(wscriptPath(), [
+    '//B', '//Nologo', path.join(h.stateRoot, 'protocol-launcher.vbs'),
+    `dshnotify:?token=${generation}.${token}&decision=allow-once`,
+  ], { windowsHide: true, encoding: 'utf8', timeout: 20_000 })
+  assert.equal(launch(first).status, 8)
+  assert.equal(launch(second).status, 0)
+  assert.equal(readdirSync(path.join(inbox, second)).length, 1)
+
+  const staleUnregister = await h.controller.native({ action: 'unregister', generation: first })
+  assert.equal(staleUnregister.removed, false)
+  assert.equal(JSON.parse(readFileSync(ownerFile, 'utf8')).generation, second)
+  assert.equal((await h.controller.native({ action: 'unregister', generation: second })).removed, true)
+  assert.equal(existsSync(ownerFile), false)
 })
 
 test('fresh install registers only after the package operation', async (t) => {

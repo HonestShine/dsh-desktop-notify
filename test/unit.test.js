@@ -20,7 +20,7 @@ import {
   powershellInvocation,
   windowsProcessOptions,
 } from '../lib/win-launch.js'
-import { chooseGeneration, parseIntent, ProtocolCoordinator, validHeartbeat } from '../lib/protocol.js'
+import { chooseGeneration, OWNER_SCHEMA, parseIntent, ProtocolCoordinator, validHeartbeat, validOwnerTicket } from '../lib/protocol.js'
 import {
   formatApproval,
   formatDuration,
@@ -48,6 +48,7 @@ import {
   validateSoundFile,
 } from '../lib/sound.js'
 import {
+  buildNotificationToastXml,
   buildToastXml,
   escapeXml,
   isActionToken,
@@ -137,6 +138,30 @@ test('buildToastXml applies the configured duration', () => {
   assert.match(short, /^<toast duration="short"/u)
 })
 
+test('plain reminder toasts do not require an interactive action protocol', () => {
+  const token = '7c02a4c5-3c17-43d8-82a5-3b18e6d7f9a2'
+  const xml = buildNotificationToastXml({
+    title: 'Task finished',
+    body: 'The background task completed.',
+    actions: [],
+    token,
+    soundMode: 'bundled',
+  }, undefined)
+  assert.match(xml, /<text>Task finished<\/text>/u)
+  assert.match(xml, /<audio silent="true"\/>/u)
+  assert.doesNotMatch(xml, /<actions>/u)
+  assert.doesNotMatch(xml, /undefined/u)
+
+  const interactive = buildNotificationToastXml({
+    title: 'Approval needed',
+    body: 'Allow this tool?',
+    actions: [{ id: 'allow-once', label: 'Allow once' }],
+    token,
+    soundMode: 'bundled',
+  }, { generation: '8ad5d8f0-56e8-4e7c-918e-76e5a5f3e8db' })
+  assert.match(interactive, /token=8ad5d8f0-56e8-4e7c-918e-76e5a5f3e8db\.7c02a4c5-3c17-43d8-82a5-3b18e6d7f9a2&amp;decision=allow-once/u)
+})
+
 test('buildToastXml carries the app logo override when one is resolved', () => {
   const xml = buildToastXml({
     title: 'T',
@@ -189,7 +214,9 @@ test('native protocol activation accepts only canonical leasing URIs', () => {
   assert.match(source, /CreateNew/u)
   assert.match(source, /IndexOfAny\(\[char\[\]\]/u)
   assert.match(source, /ReparsePoint/u)
-  assert.match(source, /CompareOrdinal/u)
+  assert.match(source, /dsh-desktop-notify\.owner\.v1/u)
+  assert.match(source, /owner\.json/u)
+  assert.doesNotMatch(source, /Get-ChildItem -LiteralPath \$leases/u)
   assert.match(source, /Start-Process -FilePath 'dsh:\/\/open'/u)
   assert.doesNotMatch(source, /Invoke-Expression|iex |FromBase64String/u)
 })
@@ -221,6 +248,9 @@ test('protocol heartbeats select one bounded deterministic generation', () => {
   assert.equal(chooseGeneration([{ generation: b, value: { ...beat(b, now + 1), claimedAt: now - 10 } }, { generation: a, value: { ...beat(a, now + 1), claimedAt: now - 5 } }], now), b)
   assert.equal(chooseGeneration([{ generation: b, value: { ...beat(b, now + 1), claimedAt: now - 5 } }, { generation: a, value: { ...beat(a, now + 1), claimedAt: now - 5 } }], now), a)
   assert.equal(chooseGeneration([{ generation: a, value: { ...beat(a, now + 1), expiresAt: now - 1 } }], now), undefined)
+  assert.equal(validOwnerTicket({ schema: OWNER_SCHEMA, generation: a, pid: 42 }, a, 42), true)
+  assert.equal(validOwnerTicket({ schema: OWNER_SCHEMA, generation: a, pid: 43 }, a, 42), false)
+  assert.equal(validOwnerTicket({ schema: 'other', generation: a, pid: 42 }, a, 42), false)
 })
 
 test('protocol intent parser rejects extra keys and hostile shapes', () => {
@@ -235,7 +265,12 @@ test('protocol intent parser rejects extra keys and hostile shapes', () => {
   ]) assert.equal(parseIntent(value), undefined)
 })
 
-test('protocol coordinator registers before active and fences exact generation on release', async (t) => {
+function confirmFakeOwner(root, args) {
+  const generation = args[args.indexOf('-Generation') + 1]
+  writeFileSync(path.join(root, 'owner.json'), JSON.stringify({ schema: OWNER_SCHEMA, generation, pid: process.pid }))
+}
+
+test('protocol coordinator registers with runtime owner and fences a transferred native record', async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const calls = []
@@ -243,20 +278,34 @@ test('protocol coordinator registers before active and fences exact generation o
   const coordinator = new ProtocolCoordinator({
     root, pluginDir: path.resolve('.'), renew: 50, poll: 50, ttl: 1000,
     onLost: (reason) => lost.push(reason),
-    nativeBroker: async ({ action }) => { calls.push(action); return { ok: true, state: 'owned' } },
+    nativeBroker: async ({ action, args }) => {
+      calls.push(action)
+      if (action === 'register') confirmFakeOwner(root, args)
+      return { ok: true, state: 'owned' }
+    },
   })
   const result = await coordinator.acquire()
   assert.equal(result.ok, true)
   assert.deepEqual(calls, ['register'])
   assert.equal(existsSync(coordinator.heartbeat), true)
+  assert.equal(existsSync(coordinator.ownerFile), true)
 
   const contender = new ProtocolCoordinator({
     root, pluginDir: path.resolve('.'), ttl: 1000,
-    nativeBroker: async ({ action }) => { calls.push(`contender:${action}`); return { ok: true, state: 'owned' } },
+    nativeBroker: async ({ action, args }) => {
+      calls.push(`contender:${action}`)
+      if (action === 'register') confirmFakeOwner(root, args)
+      return { ok: true, state: 'owned' }
+    },
   })
   // A contender with a lower valid generation cannot take over a live owner.
   writeFileSync(path.join(root, 'generations', '00000000-0000-4000-8000-000000000001.json'),
     JSON.stringify({ version: 1, generation: '00000000-0000-4000-8000-000000000001', pid: 1, expiresAt: Date.now() + 1000 }))
+  await coordinator.tick()
+  assert.equal(coordinator.status().state, 'active')
+  assert.equal(lost.length, 0)
+  const other = '00000000-0000-4000-8000-000000000001'
+  writeFileSync(coordinator.ownerFile, JSON.stringify({ schema: OWNER_SCHEMA, generation: other, pid: process.pid }))
   await coordinator.tick()
   assert.equal(coordinator.status().state, 'revoked')
   assert.equal(lost.length, 1)
@@ -275,7 +324,11 @@ test('protocol coordinator unregisters on lifecycle teardown and ignores replaye
   const calls = []
   const coordinator = new ProtocolCoordinator({
     root, pluginDir: path.resolve('.'), renew: 1000, poll: 1000, ttl: 5000,
-    nativeBroker: async ({ action, args }) => { calls.push([action, args]); return { ok: true, state: 'owned', removed: true } },
+    nativeBroker: async ({ action, args }) => {
+      calls.push([action, args])
+      if (action === 'register') confirmFakeOwner(root, args)
+      return { ok: true, state: 'owned', removed: true }
+    },
   })
   assert.equal((await coordinator.acquire()).ok, true)
   const seen = []
@@ -347,7 +400,10 @@ test('protocol coordinator retries a transient Windows heartbeat sharing conflic
   const coordinator = new ProtocolCoordinator({
     root, pluginDir: path.resolve('.'), ttl: 5000, renew: 60_000, poll: 60_000,
     onLost: (reason) => lost.push(reason),
-    nativeBroker: async () => ({ ok: true, state: 'owned', removed: true }),
+    nativeBroker: async ({ action, args }) => {
+      if (action === 'register') confirmFakeOwner(root, args)
+      return { ok: true, state: 'owned', removed: true }
+    },
     heartbeatWriter: (file, value) => {
       if (failNext) {
         failNext = false
@@ -371,6 +427,30 @@ test('protocol coordinator retries a transient Windows heartbeat sharing conflic
   assert.equal(released.ok, true)
   assert.equal(released.removed, true)
   assert.equal(existsSync(coordinator.heartbeat), false)
+})
+
+test('protocol coordinator renews its expired heartbeat when no native ownership transfer occurred', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const calls = []
+  const lost = []
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), ttl: 80, renew: 60_000, poll: 60_000,
+    onLost: (reason) => lost.push(reason),
+    nativeBroker: async ({ action, args }) => {
+      calls.push(action)
+      if (action === 'register') confirmFakeOwner(root, args)
+      return { ok: true, state: 'owned' }
+    },
+  })
+  assert.equal((await coordinator.acquire()).ok, true)
+  await new Promise((resolve) => setTimeout(resolve, 130))
+  await coordinator.tick()
+  assert.equal(coordinator.status().state, 'active')
+  assert.equal(lost.length, 0)
+  assert.equal(validHeartbeat(JSON.parse(readFileSync(coordinator.heartbeat, 'utf8')), coordinator.generation, Date.now()), true)
+  assert.deepEqual(calls, ['register'])
+  await coordinator.release()
 })
 
 test('platform option builders carry actions, sound, and identity', () => {
