@@ -13,19 +13,20 @@ Preview release candidate. Not published yet to GitHub Releases or npm.
 
 ### Added
 
-- Add `approval.focusOnClick` (default `true`) and a Windows-only settings switch. Turn it off to dismiss an approval notification or click Reject / Allow once without taking focus away from the current window. Both buttons still return their decisions immediately.
+- Add `approval.focusOnClick` (default `false`) and a Windows-only settings switch. Approval notifications return the decision without stealing focus by default, whether you dismiss the body or click Reject / Allow once. Enable the switch explicitly to activate DSH on a click; both buttons still return their decisions immediately.
 - Use a dedicated `noop=1` toast-body activation with the verified generation token when approval activation is focus-free, independent of action IDs. Native validation runs before any directory, file, heartbeat or process work; malformed flags fail closed, and focus-free decisions retain the existing ownership and heartbeat checks.
 
 ### Behavior and compatibility
 
 - The option is scoped to actionable approval notifications. Generic plugin notifications and other reminder types keep their existing payloads and focus behavior; the public notification defaults are unchanged. Notification takeover limited to the background remains independent of click focus.
+- Unwrap Loader volatile configuration references before applying defaults and refresh cached notifier and presence settings on `loader/volatile-update`. Previously a reference holding `false` was treated as truthy and settings edits did not reach the live service without a reload.
 - Upgrading from the released GUI launcher migrates only its exact published bytes. The broker no longer mistakes that official file for tampering; it still refuses a one-byte modification, can remove the legacy file during cleanup, and restores its previous bytes if registration fails after replacement.
 - macOS behavior is unchanged; its managed notification path does not implement Windows approval action callbacks.
 - Package and lifecycle CLI version are `4.1.0-rc.1`. Formal releases and npm publication are managed separately from preview candidates.
 
 ### Verification
 
-- All 108 automated tests pass on this Windows host: 59 unit/service tests, 11 focus and attention-routing tests, 22 native Windows lifecycle tests and 16 macOS contract tests. Native tests use real `wscript.exe` activation for focus-free decisions, pure no-op dismissal and rejection of ambiguous flags or unauthorized attempts, plus migration from the exact released launcher, near-miss tamper refusal and failed-upgrade rollback. macOS remains contract-tested only.
+- All 110 automated tests pass on this Windows host: 60 unit/service tests, 12 focus and attention-routing tests, 22 native Windows lifecycle tests and 16 macOS contract tests. Tests cover focus-free decisions with pure no-op dismissal and rejection of ambiguous flags or unauthorized attempts, plus live Loader reference updates for approval policy, reminder modes and presence timeouts. Native tests also cover migration from the exact released launcher, near-miss tamper refusal and failed-upgrade rollback. macOS remains contract-tested only.
 - A real foreground probe on this Windows host placed an owned sentinel window in front and invoked the deployed-style native entry from an isolated temporary protocol state. Dismissing the body and returning both allow-once and reject with `focus=0` left the sentinel foreground; the default action without `focus=0` moved foreground to DSH, confirming the probe detects real focus changes.
 - Modified PowerShell passed parser validation and eight asset scripts parsed successfully; the launcher grammar was exercised with `VBScript.RegExp`. Modified JavaScript passed `node --check`.
 

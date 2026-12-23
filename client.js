@@ -795,7 +795,7 @@ window.__ModuleLoader__.load({
             onChange: (next) => { void write(['approval', 'enabled'], next) },
           })),
           ...(status?.platform === 'win32' ? [row(t('focusOnClick'), t('focusOnClickDesc'), h(Switch, {
-            checked: approval.focusOnClick !== false,
+            checked: approval.focusOnClick === true,
             disabled: !writable || !enabled,
             label: t('focusOnClick'),
             onChange: (next) => { void write(['approval', 'focusOnClick'], next) },

@@ -34,12 +34,14 @@ const DELEGATE = Symbol('delegate')
  * notification sound, presence tracking, and the approval waterfall takeover.
  */
 export default class DesktopNotifyService extends Service {
+  #configSource
+
   static Config = ConfigSchema
 
   /** @param {object} config - Resolved plugin config. */
   constructor(ctx, config) {
     super(ctx, 'desktopNotify')
-    this.config = normalizeConfig(config)
+    this.#configSource = config
     this.diagnostics = new Diagnostics()
     const sink = ctx.logger?.('desktop-notify')
     this.log = (message, level = 'info') => {
@@ -125,6 +127,9 @@ export default class DesktopNotifyService extends Service {
     this.disposed = false
 
     ctx.effect(() => () => this.#dispose(), 'desktop-notify: lifecycle')
+    // Loader edits replace immutable volatile references without recreating the
+    // service. Read the live references and refresh the caches on each update.
+    ctx.on('loader/volatile-update', () => this.#refreshConfig())
     if (this.config.enabled) this.#installListeners()
     this.#installRoutes()
   }
@@ -132,6 +137,11 @@ export default class DesktopNotifyService extends Service {
   /* ------------------------------------------------------------------ */
   /* Public service API                                                   */
   /* ------------------------------------------------------------------ */
+
+  /** @returns {object} A fresh normalized snapshot of the live Loader config. */
+  get config() {
+    return normalizeConfig(this.#configSource)
+  }
 
   /**
    * Show one notification and await its outcome.
@@ -239,6 +249,7 @@ export default class DesktopNotifyService extends Service {
       title: dict.testTitle,
       body: dict.testBody,
       actions,
+      focusOnClick: this.config.approval.focusOnClick,
       timeoutMs: 60_000,
       timeoutSeconds: 60,
     }).then((outcome) => {
@@ -465,6 +476,14 @@ export default class DesktopNotifyService extends Service {
     }, { global: true })
   }
 
+  /** Synchronize runtime caches after a Loader volatile-config update. */
+  #refreshConfig() {
+    if (this.disposed) return
+    const config = this.config
+    this.presence.setStaleMs(config.presence.staleSeconds * 1000)
+    if (typeof this.notifier.updateConfig === 'function') this.notifier.updateConfig(config)
+  }
+
   /**
    * Take over one approval request from the Host waterfall.
    * @param {object} request - Approval request.
@@ -524,7 +543,7 @@ export default class DesktopNotifyService extends Service {
         title: copy.title,
         body: copy.body,
         actions,
-        focusOnClick: this.config.approval.focusOnClick !== false,
+        focusOnClick: this.config.approval.focusOnClick,
         silent: cued,
         timeoutMs: effectiveTimeoutMs,
         timeoutSeconds: Math.max(5, Math.ceil(effectiveTimeoutMs / 1000)),

@@ -108,7 +108,8 @@ test('buildToastXml escapes text and wires protocol actions', () => {
   assert.match(xml, /token=token-1/u)
   assert.match(xml, /decision=allow-once/u)
   assert.match(xml, /&amp;decision=/u)
-  assert.match(xml, /launch="dsh:\/\/open"/u)
+  assert.match(xml, /launch="dshnotify:\?token=token-1&amp;noop=1"/u)
+  assert.equal((xml.match(/focus=0/gu) ?? []).length, 2)
 
   const silent = buildToastXml({
     title: 'Quiet',
@@ -168,7 +169,7 @@ test('plain reminder toasts do not require an interactive action protocol', () =
   assert.doesNotMatch(suppressedReminder, /noop=1|focus=0|undefined/u)
 })
 
-test('approval focus policy is opt-in and stays scoped to actionable notifications', () => {
+test('approval clicks return without focus by default and only explicit opt-in activates DSH', () => {
   const generation = '8ad5d8f0-56e8-4e7c-918e-76e5a5f3e8db'
   const token = '7c02a4c5-3c17-43d8-82a5-3b18e6d7f9a2'
   const input = {
@@ -178,29 +179,37 @@ test('approval focus policy is opt-in and stays scoped to actionable notificatio
     token,
     soundMode: 'bundled',
   }
-  const baseline = buildNotificationToastXml(input, { generation })
-  assert.match(baseline, /launch="dsh:\/\/open"/u)
-  assert.match(baseline, new RegExp(`token=${generation}\\.${token}&amp;decision=reject"`, 'u'))
-  assert.match(baseline, new RegExp(`token=${generation}\\.${token}&amp;decision=allow-once"`, 'u'))
-  assert.doesNotMatch(baseline, /focus=0|noop=1|undefined/u)
-  assert.equal(buildNotificationToastXml({ ...input, focusOnClick: true }, { generation }), baseline)
+  const explicitActivation = buildNotificationToastXml({ ...input, focusOnClick: true }, { generation })
+  assert.match(explicitActivation, /launch="dsh:\/\/open"/u)
+  assert.match(explicitActivation, new RegExp(`token=${generation}\\.${token}&amp;decision=reject"`, 'u'))
+  assert.match(explicitActivation, new RegExp(`token=${generation}\\.${token}&amp;decision=allow-once"`, 'u'))
+  assert.doesNotMatch(explicitActivation, /focus=0|noop=1|undefined/u)
 
-  const noFocus = buildNotificationToastXml({ ...input, focusOnClick: false }, { generation })
-  assert.match(noFocus, new RegExp(`arguments="dshnotify:\\?token=${generation}\\.${token}&amp;decision=reject&amp;focus=0"`, 'u'))
-  assert.match(noFocus, new RegExp(`arguments="dshnotify:\\?token=${generation}\\.${token}&amp;decision=allow-once&amp;focus=0"`, 'u'))
-  assert.match(noFocus, new RegExp(`launch="dshnotify:\\?token=${generation}\\.${token}&amp;noop=1"`, 'u'))
-  assert.doesNotMatch(noFocus, /dsh:\/\/open|undefined/u)
-  assert.equal((noFocus.match(/noop=1/gu) ?? []).length, 1)
-  assert.equal((noFocus.match(/focus=0/gu) ?? []).length, 2)
+  for (const focusOnClick of [undefined, false, 'true', 1]) {
+    const noFocus = buildNotificationToastXml({
+      ...input,
+      ...(focusOnClick === undefined ? {} : { focusOnClick }),
+    }, { generation })
+    assert.match(noFocus, new RegExp(`arguments="dshnotify:\\?token=${generation}\\.${token}&amp;decision=reject&amp;focus=0"`, 'u'))
+    assert.match(noFocus, new RegExp(`arguments="dshnotify:\\?token=${generation}\\.${token}&amp;decision=allow-once&amp;focus=0"`, 'u'))
+    assert.match(noFocus, new RegExp(`launch="dshnotify:\\?token=${generation}\\.${token}&amp;noop=1"`, 'u'))
+    assert.doesNotMatch(noFocus, /dsh:\/\/open|undefined/u)
+    assert.equal((noFocus.match(/noop=1/gu) ?? []).length, 1)
+    assert.equal((noFocus.match(/focus=0/gu) ?? []).length, 2)
+  }
 
   // "noop" remains a legal plugin action id; it is not the body-click marker.
-  const pluginNoop = buildNotificationToastXml({
+  const pluginNoopInput = {
     ...input, token: '22222222-2222-4222-8222-222222222222',
     actions: [{ id: 'noop', label: 'Keep working' }],
-  }, { generation })
-  assert.match(pluginNoop, /launch="dsh:\/\/open"/u)
-  assert.match(pluginNoop, /&amp;decision=noop"/u)
-  assert.doesNotMatch(pluginNoop, /&amp;noop=1|focus=0/u)
+  }
+  const pluginNoop = buildNotificationToastXml(pluginNoopInput, { generation })
+  assert.match(pluginNoop, /launch="dshnotify:\?token=8ad5d8f0-56e8-4e7c-918e-76e5a5f3e8db\.22222222-2222-4222-8222-222222222222&amp;noop=1"/u)
+  assert.match(pluginNoop, /&amp;decision=noop&amp;focus=0"/u)
+  const pluginNoopActivating = buildNotificationToastXml({ ...pluginNoopInput, focusOnClick: true }, { generation })
+  assert.match(pluginNoopActivating, /launch="dsh:\/\/open"/u)
+  assert.match(pluginNoopActivating, /&amp;decision=noop"/u)
+  assert.doesNotMatch(pluginNoopActivating, /&amp;noop=1|focus=0/u)
 })
 
 test('buildToastXml carries the app logo override when one is resolved', () => {
@@ -272,7 +281,7 @@ test('client exposes the approval focus switch for Windows only', () => {
   assert.match(source, /focusOnClick: '点击审批通知时激活 DSH'/u)
   assert.match(source, /focusOnClick: 'Focus DSH when clicking an approval notification'/u)
   assert.match(source, /status\?\.platform === 'win32' \? \[row\(t\('focusOnClick'\)/u)
-  assert.match(source, /checked: approval\.focusOnClick !== false/u)
+  assert.match(source, /checked: approval\.focusOnClick === true/u)
   assert.match(source, /write\(\['approval', 'focusOnClick'\], next\)/u)
 })
 
@@ -614,7 +623,7 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
   const defaults = normalizeConfig({})
   assert.equal(defaults.enabled, true)
   assert.equal(defaults.approval.timeoutSeconds, 30)
-  assert.equal(defaults.approval.focusOnClick, true)
+  assert.equal(defaults.approval.focusOnClick, false)
   assert.equal(defaults.sound.mode, 'bundled')
   assert.equal(defaults.windows.appId, '')
   assert.equal(defaults.windows.duration, 'long')
@@ -637,7 +646,8 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
   assert.equal(clamped.approval.timeoutSeconds, 300)
   assert.equal(clamped.approval.onlyWhenHidden, false)
   assert.equal(clamped.approval.focusOnClick, false)
-  assert.equal(normalizeConfig({ approval: { focusOnClick: 'false' } }).approval.focusOnClick, true)
+  assert.equal(normalizeConfig({ approval: { focusOnClick: 'false' } }).approval.focusOnClick, false)
+  assert.equal(normalizeConfig({ approval: { focusOnClick: 'true' } }).approval.focusOnClick, false)
   assert.equal(normalizeConfig({ approval: { focusOnClick: true } }).approval.focusOnClick, true)
   assert.equal(clamped.sound.mode, 'bundled')
   assert.equal(clamped.attention.enabled, false)
@@ -646,6 +656,67 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
   assert.equal(clamped.presence.staleSeconds, 30)
   assert.equal(clamped.presence.idleSeconds, 0)
   assert.equal(clamped.macos.activateBundleId, 'com.deepseek.dsh')
+})
+
+test('normalizeConfig unwraps live volatile references without mutating the Loader objects', () => {
+  const write = Symbol.for('cosmokit.volatile.write')
+  const ref = (initial) => {
+    let value = initial
+    return {
+      get: () => value,
+      [write]: (next) => { value = next },
+    }
+  }
+  const leaves = {
+    enabled: ref(false),
+    approval: {
+      enabled: ref(false),
+      onlyWhenHidden: ref(false),
+      timeoutSeconds: ref(999),
+      focusOnClick: ref(false),
+    },
+    events: { question: ref(false), turnEnd: ref(false), errors: ref(false), onlyWhenHidden: ref(false) },
+    sound: { mode: ref('system'), file: ref('C:/cue.wav'), systemName: ref('Notification.Default') },
+    attention: { enabled: ref(false), mode: ref('custom'), file: ref('C:/alert.wav') },
+    windows: { appId: ref('Example.App'), duration: ref('short') },
+    presence: { staleSeconds: ref(45), idleSeconds: ref(500) },
+  }
+  const before = normalizeConfig({ ...leaves, macos: { activateBundleId: ref('  com.deepseek.dsh  ') } })
+  assert.deepEqual(before, {
+    enabled: false,
+    approval: { enabled: false, focusOnClick: false, onlyWhenHidden: false, timeoutSeconds: 300 },
+    events: { question: false, turnEnd: false, errors: false, onlyWhenHidden: false },
+    sound: { mode: 'system', file: 'C:/cue.wav', systemName: 'Notification.Default' },
+    attention: { enabled: false, mode: 'custom', file: 'C:/alert.wav' },
+    windows: { appId: 'Example.App', duration: 'short' },
+    macos: { customNotifierPath: '', activateBundleId: 'com.deepseek.dsh' },
+    presence: { staleSeconds: 45, idleSeconds: 500 },
+  })
+  // Loader edits change the underlying ref values; a fresh read must observe them.
+  leaves.approval.focusOnClick[write](true)
+  leaves.windows.duration[write]('long')
+  leaves.presence.staleSeconds[write](75)
+  const after = normalizeConfig({ ...leaves, macos: { activateBundleId: ref('') } })
+  assert.equal(after.approval.focusOnClick, true)
+  assert.equal(after.windows.duration, 'long')
+  assert.equal(after.presence.staleSeconds, 75)
+  leaves.approval.focusOnClick[write](false)
+  assert.equal(normalizeConfig(leaves).approval.focusOnClick, false)
+  // A throwing or cyclic reference falls back to safe defaults, not truthiness.
+  const broken = { get() { throw new Error('revoked') }, [write]: () => {} }
+  const cycle = {
+    get() { return cycle },
+    [write]: () => {},
+  }
+  const safe = normalizeConfig({
+    approval: { focusOnClick: cycle, enabled: broken },
+    sound: { mode: broken },
+    presence: { staleSeconds: cycle },
+  })
+  assert.equal(safe.approval.focusOnClick, false)
+  assert.equal(safe.approval.enabled, true)
+  assert.equal(safe.sound.mode, 'bundled')
+  assert.equal(safe.presence.staleSeconds, 120)
 })
 
 test('Presence aggregates clients and expires stale reports', async () => {

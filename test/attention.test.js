@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
-import { normalizeConfig } from '../lib/normalize.js'
 
 // The plugin's Cordis and schema packages are provided by DSH at runtime and
 // are not installed in this checkout. Load the real service with only those
@@ -41,7 +40,7 @@ function setPlatform(platform) {
 function harness(platform, config = {}) {
   setPlatform(platform)
   const handlers = new Map()
-  const calls = { attention: [], sound: [], toasts: [], next: 0, notes: [] }
+  const calls = { attention: [], sound: [], toasts: [], updates: [], next: 0, notes: [] }
   const dispose = { fn: undefined }
   const ctx = {
     logger: () => ({ info() {}, warn() {}, error() {} }),
@@ -59,7 +58,7 @@ function harness(platform, config = {}) {
       return undefined
     },
   }
-  const service = new DesktopNotifyService(ctx, normalizeConfig(config))
+  const service = new DesktopNotifyService(ctx, config)
   if (service.warmupTimer !== undefined) clearTimeout(service.warmupTimer)
   service.sound = {
     play: async (sound, options) => {
@@ -83,6 +82,9 @@ function harness(platform, config = {}) {
     close: async () => {},
     clearAll() {},
     unregisterProtocol: async () => ({ removed: false }),
+    updateConfig(config) {
+      calls.updates.push(config)
+    },
   }
   service.lastCueAt = 0
   // A fresh focused client with the default `onlyWhenHidden` settings is the
@@ -176,19 +178,86 @@ test('foreground cue still follows its own switch when notification toggles are 
 
 test('approval focus policy is forwarded independently of onlyWhenHidden', async () => {
   for (const onlyWhenHidden of [true, false]) {
-    for (const focusOnClick of [undefined, true, false]) {
+    for (const focusOnClick of [undefined, true, false, 'false']) {
       const approvalConfig = { enabled: true, onlyWhenHidden, ...(focusOnClick === undefined ? {} : { focusOnClick }) }
       const h = harness('win32', { approval: approvalConfig })
       try {
         if (onlyWhenHidden) h.service.presence.update({ clientId: 'foreground', focused: false })
         assert.equal(await h.handlers.get('approval/request')[0](approval(), h.next), 'allowed-once')
         assert.equal(h.calls.toasts.length, 1)
-        assert.equal(h.calls.toasts[0].focusOnClick, focusOnClick !== false)
+        assert.equal(h.calls.toasts[0].focusOnClick, focusOnClick === true)
         assert.equal(h.calls.toasts[0].actions.length, 2)
       } finally {
         h.close()
       }
     }
+  }
+})
+
+test('Loader volatile updates change approval, test, reminder and presence behavior without reloading', async () => {
+  const write = Symbol.for('cosmokit.volatile.write')
+  const ref = (initial) => {
+    let value = initial
+    return { get: () => value, [write]: (next) => { value = next } }
+  }
+  const config = {
+    approval: { enabled: ref(true), onlyWhenHidden: ref(false), focusOnClick: ref(false), timeoutSeconds: ref(30) },
+    events: { question: ref(true), onlyWhenHidden: ref(false), turnEnd: ref(false), errors: ref(false) },
+    sound: { mode: ref('bundled'), systemName: ref('') },
+    windows: { appId: ref('Example.First'), duration: ref('long') },
+    presence: { staleSeconds: ref(45), idleSeconds: ref(0) },
+  }
+  const h = harness('win32', config)
+  try {
+    assert.equal(h.service.config.approval.focusOnClick, false)
+    assert.equal(h.service.config.windows.duration, 'long')
+    assert.equal(h.service.config.windows.appId, 'Example.First')
+    await h.handlers.get('approval/request')[0](approval(), h.next)
+    assert.equal(h.calls.toasts[0].focusOnClick, false)
+    await h.service.sendTest()
+    await flush()
+    assert.equal(h.calls.toasts[1].focusOnClick, false)
+    // The foreground interaction cue still works when the approval opt-in is off.
+    assert.equal(h.calls.attention.length, 1)
+
+    let staleMs
+    const applyStaleMs = h.service.presence.setStaleMs.bind(h.service.presence)
+    h.service.presence.setStaleMs = (value) => {
+      staleMs = value
+      applyStaleMs(value)
+    }
+    config.approval.focusOnClick[write](true)
+    config.windows.duration[write]('short')
+    config.windows.appId[write]('Example.Second')
+    config.sound.mode[write]('custom')
+    config.sound.systemName[write]('C:/custom.wav')
+    config.presence.staleSeconds[write](75)
+    assert.equal(h.handlers.get('loader/volatile-update').length, 1)
+    h.handlers.get('loader/volatile-update')[0]()
+
+    assert.equal(staleMs, 75000)
+    assert.equal(h.calls.updates.length, 1)
+    assert.equal(h.calls.updates[0].approval.focusOnClick, true)
+    assert.equal(h.calls.updates[0].windows.duration, 'short')
+    assert.equal(h.calls.updates[0].windows.appId, 'Example.Second')
+    assert.equal(h.calls.updates[0].sound.mode, 'custom')
+    assert.equal(h.calls.updates[0].sound.systemName, 'C:/custom.wav')
+    await h.handlers.get('approval/request')[0](approval('edit'), h.next)
+    assert.equal(h.calls.toasts[2].focusOnClick, true)
+    await h.service.sendTest()
+    await flush()
+    assert.equal(h.calls.toasts[3].focusOnClick, true)
+    await h.handlers.get('user-questions/request')[0](question(), h.next)
+    await flush()
+    assert.equal(Object.hasOwn(h.calls.toasts[4], 'focusOnClick'), false)
+
+    config.approval.focusOnClick[write](false)
+    h.handlers.get('loader/volatile-update')[0]()
+    await h.handlers.get('approval/request')[0](approval('write'), h.next)
+    assert.equal(h.calls.toasts[5].focusOnClick, false)
+    assert.equal(h.service.config.approval.focusOnClick, false)
+  } finally {
+    h.close()
   }
 })
 

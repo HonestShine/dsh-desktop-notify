@@ -19,7 +19,7 @@ DeepSeek Harness 桌面端的原生通知插件：在系统通知里直接处理
 - **铃铛入口**：设置左侧导航的「通知提醒」使用铃铛图标（0.2.2+ 走原生 `settings.section.icon`；0.2.0/0.2.1 走 DOM 补丁，结构变化时静默回落到默认齿轮）。
 - **自定义铃声**：`system` / `bundled` / `custom` / `none` 四种模式，设置页可试听；文件铃声 8 秒封顶，回窗立即停止。
 - **交互提示音**：权限确认与提问（含计划征询）触发时**仅在 DSH 是活动窗口时**播放独立提示音；在后台时改用系统通知与配置的通知铃声。交互提示音与通知铃声分开配置，支持 `bundled` / `custom` / `none` 与试听。
-- **审批通知点击聚焦（Windows）**：可独立控制点击审批通知是否激活 DSH，不受“仅后台接管”开关影响；默认保持原有激活行为。
+- **审批通知点击聚焦（Windows）**：默认点击审批通知正文或任一按钮都回传结果，不抢占焦点，且不受“仅后台接管”开关影响；显式开启后才会在点击时激活 DSH。
 - **可复用服务**：Host 注册 `ctx.desktopNotify`，其他插件可调用 `show()` 弹出带按钮的通知。
 - **Windows 通知身份**：按顺序尝试候选——`windows.appId`（支持分号分隔多个）、环境变量 `DSH_NOTIFY_AUMIDS`、安装包注册的 `DeepSeek Harness.lnk` 的 AppUserModelID、最后是内置兜底值。每个候选都会用 WinRT notifier 的 `Setting` 校验是否真的被 Windows 注册，因此通知头能显示真实应用名与图标；最终采用的身份、来源与校验状态会出现在状态接口与设置页。
 - **程序化提问提醒**：`run_code` 内调用的 `ask_user_question` 不会触发 `user-questions/request`，因此额外监听工具分发事件；两条路径共享「会话 + 问题摘要」的 5 秒去重键，同一提问不会提醒两次，并发会话也不会互相吞掉。
@@ -161,7 +161,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 3. 系统通知出现「拒绝 / 允许一次」；点击后工具立即继续或被拒。
 4. 如果切回 DSH 窗口，通知会被关闭并改由应用内审批面板处理。
 
-在 Windows 上关闭「点击审批通知时激活 DSH」后，可直接点击通知按钮或在点击正文关闭通知时，不离开当前前台窗口。两个按钮仍会立即回传审批结果；该选项不影响其他通知或 macOS。
+在 Windows 上，审批通知默认保持当前前台窗口不变，可直接点击通知按钮或点击正文关闭通知，不必切换到 DSH。若希望点击时激活 DSH，再开启「点击审批通知时激活 DSH」。两个按钮仍会立即回传审批结果；该选项不影响其他通知或 macOS。
 
 窗口在前台时不会弹通知，直接使用原生面板；此时 DSH 是活动窗口，**交互提示音会响**。窗口在后台时改用系统通知和配置的通知铃声（见下方「铃声」）。
 
@@ -200,7 +200,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 | `enabled` | `true` | 插件总开关 |
 | `approval.enabled` | `true` | 接管权限确认通知 |
 | `approval.onlyWhenHidden` | `true` | 仅窗口不在前台时接管 |
-| `approval.focusOnClick` | `true` | Windows：点击审批通知正文或按钮时激活 DSH；设为 `false` 可回传结果但不改变当前前台窗口 |
+| `approval.focusOnClick` | `false` | Windows：点击审批通知正文或按钮时激活 DSH；`false`（默认）回传结果但不改变当前前台窗口，需显式开启 |
 | `approval.timeoutSeconds` | `30` | 通知等待上限（5–300） |
 | `events.question` | `true` | 提问提醒 |
 | `events.turnEnd` | `true` | 任务完成提醒 |

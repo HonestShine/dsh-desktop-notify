@@ -19,7 +19,7 @@ Native desktop notifications for DeepSeek Harness: permission requests can be an
 - **Bell entry**: the Notifications settings section uses a bell icon (0.2.2+ uses the native `settings.section.icon`; 0.2.0/0.2.1 use a DOM patch that silently falls back to the default gear if the structure changes).
 - **Custom notification sound**: `system` / `bundled` / `custom` / `none`, previewable in settings.
 - **Interaction cue**: approvals and questions (including plan prompts) play a separate cue **only while DSH is the active window**; in the background they use a notification and the configured notification sound instead. The cue is configured independently from the notification sound and supports `bundled` / `custom` / `none` and preview.
-- **Approval click focus (Windows)**: control whether clicking an approval notification activates DSH, independently of whether notification takeover is limited to background use. Defaults to the existing activating behavior.
+- **Approval click focus (Windows)**: clicking an approval notification body or either button returns the decision without taking focus by default, independently of whether notification takeover is limited to background use. Enable this option explicitly to activate DSH when an approval notification is clicked.
 - **Reusable service**: the Host registers `ctx.desktopNotify`; other plugins can call `show()` to display a notification with buttons.
 - **Windows notification identity**: candidates are tried in order — `windows.appId` (semicolon-separated list allowed), the `DSH_NOTIFY_AUMIDS` environment variable, the AppUserModelID of the installed `DeepSeek Harness.lnk`, then the packaged fallback. Each candidate is validated through the WinRT notifier setting, so the toast header shows the real app name and icon; the chosen identity, its source and its validation state are reported in the status route and settings page.
 - **Programmatic question reminders**: `ask_user_question` invoked from `run_code` does not emit `user-questions/request`, so the plugin also watches the tool dispatch. Both paths share a five-second dedupe key scoped by session and question text, so the same prompt is never announced twice while two sessions asking at the same moment are both announced.
@@ -164,7 +164,7 @@ Every install, update, repair and uninstall records a checksummed backup and a w
 3. The system notification shows Reject / Allow once; clicking either continues or rejects the tool immediately.
 4. If you switch back to the DSH window, the notification is closed and the in-app approval panel takes over.
 
-On Windows, turn off **Focus DSH when clicking an approval notification** to answer from the notification or dismiss its body without switching away from your current window. Both buttons still return their decision immediately; this option does not affect other notifications or macOS.
+On Windows, approval notifications keep your current foreground window by default. You can answer from the notification or dismiss its body without switching away from what you are doing. Turn on **Focus DSH when clicking an approval notification** if you want a click to activate DSH instead. Both buttons still return their decision immediately; this option does not affect other notifications or macOS.
 
 While the window is focused no notification appears and the native panel is used; the **interaction cue still plays** (see Sound below).
 
@@ -203,7 +203,7 @@ The configuration lives in the profile's `cordis.patch.yml` (written by the sett
 | `enabled` | `true` | Plugin master switch |
 | `approval.enabled` | `true` | Take over permission approval notifications |
 | `approval.onlyWhenHidden` | `true` | Take over only while the window is not focused |
-| `approval.focusOnClick` | `true` | Windows: activate DSH when clicking the approval notification body or an action button; `false` returns the decision without changing foreground |
+| `approval.focusOnClick` | `false` | Windows: activate DSH when clicking the approval notification body or an action button; `false` returns the decision without changing foreground |
 | `approval.timeoutSeconds` | `30` | Notification wait limit (5–300) |
 | `events.question` | `true` | Question reminder |
 | `events.turnEnd` | `true` | Turn-completion reminder |
