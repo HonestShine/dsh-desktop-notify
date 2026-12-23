@@ -19,12 +19,13 @@ Preview release candidate. Not published yet to GitHub Releases or npm.
 ### Behavior and compatibility
 
 - The option is scoped to actionable approval notifications. Generic plugin notifications and other reminder types keep their existing payloads and focus behavior; the public notification defaults are unchanged. Notification takeover limited to the background remains independent of click focus.
+- Upgrading from the released GUI launcher migrates only its exact published bytes. The broker no longer mistakes that official file for tampering; it still refuses a one-byte modification, can remove the legacy file during cleanup, and restores its previous bytes if registration fails after replacement.
 - macOS behavior is unchanged; its managed notification path does not implement Windows approval action callbacks.
 - Package and lifecycle CLI version are `4.1.0-rc.1`. Formal releases and npm publication are managed separately from preview candidates.
 
 ### Verification
 
-- All 106 automated tests pass on this Windows host: 59 unit/service tests, 11 focus and attention-routing tests, 20 native Windows lifecycle tests and 16 macOS contract tests. Native tests use real `wscript.exe` activation for focus-free decisions, pure no-op dismissal and rejection of ambiguous flags or unauthorized attempts. macOS remains contract-tested only.
+- All 108 automated tests pass on this Windows host: 59 unit/service tests, 11 focus and attention-routing tests, 22 native Windows lifecycle tests and 16 macOS contract tests. Native tests use real `wscript.exe` activation for focus-free decisions, pure no-op dismissal and rejection of ambiguous flags or unauthorized attempts, plus migration from the exact released launcher, near-miss tamper refusal and failed-upgrade rollback. macOS remains contract-tested only.
 - A real foreground probe on this Windows host placed an owned sentinel window in front and invoked the deployed-style native entry from an isolated temporary protocol state. Dismissing the body and returning both allow-once and reject with `focus=0` left the sentinel foreground; the default action without `focus=0` moved foreground to DSH, confirming the probe detects real focus changes.
 - Modified PowerShell passed parser validation and eight asset scripts parsed successfully; the launcher grammar was exercised with `VBScript.RegExp`. Modified JavaScript passed `node --check`.
 

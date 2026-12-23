@@ -17,8 +17,19 @@ import { powershellPath, wscriptPath } from '../lib/winrt-paths.js'
 const PACKAGE_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const PACKAGE_NAME = '@honorshine/dsh-desktop-notify'
 const OLD_GENERATION = '11111111-1111-4111-8111-111111111111'
+const LEGACY_LAUNCHER_SHA256 = '2b3fa8c826f7623603dfa9390743fdb47ce9ab3b36f4ce7115456d28448d754d'
 
 function sha(bytes) { return createHash('sha256').update(bytes).digest('hex') }
+
+function officialLegacyLauncher() {
+  const current = readFileSync(path.join(PACKAGE_DIR, 'assets', 'protocol-launcher.vbs'), 'utf8')
+  const nextPattern = 'pattern.Pattern = "^dshnotify:\\?token=[0-9A-Fa-f.-]{73}(&decision=[A-Za-z0-9_-]{1,64}(&focus=0)?|&noop=1)$"'
+  const legacyPattern = 'pattern.Pattern = "^dshnotify:\\?token=[0-9A-Fa-f.-]{73}&decision=[A-Za-z0-9_-]{1,64}$"'
+  assert.equal(current.split(nextPattern).length, 2)
+  const legacy = Buffer.from(current.replace(nextPattern, legacyPattern), 'utf8')
+  assert.equal(sha(legacy), LEGACY_LAUNCHER_SHA256)
+  return legacy
+}
 
 function seedNativeActivation(h, { generation = OLD_GENERATION, expiresAt = Date.now() + 60_000 } = {}) {
   mkdirSync(path.join(h.stateRoot, 'generations'), { recursive: true })
@@ -371,6 +382,63 @@ test('modified launcher is refused by repair and cleanup without deletion', asyn
   })
   assert.deepEqual(readFileSync(launcher), modified)
   assert.equal((await h.controller.native({ action: 'snapshot' })).hash, before.hash)
+})
+
+test('published legacy GUI launcher is upgraded exactly once and remains removable', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
+  const installed = readFileSync(launcher)
+  const legacy = officialLegacyLauncher()
+  assert.notDeepEqual(legacy, installed)
+  writeFileSync(launcher, legacy)
+
+  const repaired = await h.controller.repair({ profile: 'desktop' })
+  assert.equal(repaired.ok, true)
+  assert.equal(repaired.registration, 'owned')
+  assert.deepEqual(readFileSync(launcher), installed)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'owned')
+
+  // An uninstall that starts after the package update but before registration
+  // repair must also be able to remove the exact previously released launcher.
+  writeFileSync(launcher, legacy)
+  const cleanup = await h.controller.native({ action: 'cleanup' })
+  assert.equal(cleanup.ok, true)
+  assert.equal(cleanup.removed, true)
+  assert.equal(cleanup.state, 'absent')
+  assert.equal(existsSync(launcher), false)
+})
+
+test('near-miss legacy launcher and failed upgrade rollback preserve exact bytes', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
+  const entry = path.join(h.stateRoot, 'protocol-entry.ps1')
+  const legacy = officialLegacyLauncher()
+
+  const tampered = Buffer.from(legacy)
+  tampered[tampered.length - 2] ^= 1
+  writeFileSync(launcher, tampered)
+  const refusedCleanup = await h.controller.native({ action: 'cleanup' })
+  assert.equal(refusedCleanup.ok, false)
+  assert.equal(refusedCleanup.reason, 'modified-protocol-file')
+  assert.deepEqual(readFileSync(launcher), tampered)
+  await assert.rejects(h.controller.repair({ profile: 'desktop' }), (error) => {
+    assert.match(error.message, /modified protocol launcher/u)
+    return true
+  })
+  assert.deepEqual(readFileSync(launcher), tampered)
+
+  // Force Deploy-Entry to fail after the known legacy launcher is replaced.
+  // The registration transaction must put the exact previous bytes back.
+  writeFileSync(launcher, legacy)
+  const entryBytes = readFileSync(entry)
+  writeFileSync(entry, Buffer.from('foreign entry'))
+  const failed = await h.controller.native({ action: 'register', generation: OLD_GENERATION })
+  assert.equal(failed.ok, false)
+  assert.match(failed.reason, /foreign file occupies the stable protocol entry/u)
+  assert.deepEqual(readFileSync(launcher), legacy)
+  writeFileSync(entry, entryBytes)
 })
 
 test('legacy install retires the exact old registration before replacement', async (t) => {

@@ -18,6 +18,11 @@ $ErrorActionPreference = 'Stop'
 $schema = 'dsh-desktop-notify.protocol.v1'
 $marker = '# dsh-desktop-notify protocol entry v1'
 $launcherMarker = "' dsh-desktop-notify protocol launcher v1"
+$legacyLauncherHashes = @('2b3fa8c826f7623603dfa9390743fdb47ce9ab3b36f4ce7115456d28448d754d')
+$legacyEntryHashes = @(
+  '44999459b1b4ad3613e5d830960ac8c743f598e634b38dc031364c33c7486930',
+  '53cfe86269766661681f9dacb1b6d062d463f5c3098a8e23a2e15f2d1b415001'
+)
 $ownerSchema = 'dsh-desktop-notify.owner.v1'
 $result = [ordered]@{ ok = $false; removed = $false; state = 'failed'; reason = '' }
 $lock = $null
@@ -60,6 +65,12 @@ function Same-Bytes([byte[]]$left, [byte[]]$right) {
   if ($left.Length -ne $right.Length) { return $false }
   for ($i = 0; $i -lt $left.Length; $i++) { if ($left[$i] -ne $right[$i]) { return $false } }
   return $true
+}
+
+function Get-BytesSha256([byte[]]$bytes) {
+  $hash = [Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() }
+  finally { $hash.Dispose() }
 }
 
 function Get-OwnerRecordSnapshot {
@@ -150,30 +161,71 @@ function Write-OwnerHeartbeat {
   }
 }
 
-# Adds the GUI launcher without replacing any existing file. Returns true only
-# when this call created it, so a failed registration can remove its own file.
+# Installs the GUI launcher, migrating only the exact bytes of the previously
+# released launcher. Returns an undo record; any other existing launcher is foreign.
 function Deploy-Launcher {
   $source = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
   if (-not [IO.File]::Exists($source)) { throw 'protocol launcher source is missing' }
   if (-not (Is-OwnedFile $source $launcherMarker)) { throw 'protocol launcher source has no ownership marker' }
   $target = Join-Path $StateRoot 'protocol-launcher.vbs'
   $bytes = [IO.File]::ReadAllBytes($source)
+  $change = [pscustomobject]@{ State = 'unchanged'; Previous = $null }
   if ($bytes.Length -lt $launcherMarker.Length -or $bytes.Length -gt 16384) { throw 'protocol launcher source has an invalid size' }
   if ([IO.File]::Exists($target)) {
     $item = Get-Item -LiteralPath $target -Force
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'reparse points are not allowed in protocol state' }
     if (-not (Is-OwnedFile $target $launcherMarker)) { throw 'foreign file occupies the stable protocol launcher' }
-    if (-not (Same-Bytes ([IO.File]::ReadAllBytes($target)) $bytes)) { throw 'modified protocol launcher is not overwritten' }
-    return $false
+    $old = [IO.File]::ReadAllBytes($target)
+    if (Same-Bytes $old $bytes) { return $change }
+    if ($legacyLauncherHashes -notcontains (Get-BytesSha256 $old)) { throw 'modified protocol launcher is not overwritten' }
+    $temp = Join-Path $StateRoot ('.launcher.' + [guid]::NewGuid().ToString('N') + '.tmp')
+    $backup = Join-Path $StateRoot ('.launcher.' + [guid]::NewGuid().ToString('N') + '.bak')
+    try {
+      [IO.File]::WriteAllBytes($temp, $bytes)
+      [IO.File]::Replace($temp, $target, $backup)
+      $change.State = 'upgraded'
+      $change.Previous = $old
+      return $change
+    } finally {
+      if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+      if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+    }
   }
   $temp = Join-Path $StateRoot ('.launcher.' + [guid]::NewGuid().ToString('N') + '.tmp')
   try {
     [IO.File]::WriteAllBytes($temp, $bytes)
     [IO.File]::Move($temp, $target)
-    return $true
+    $change.State = 'created'
+    return $change
   } finally {
     if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
   }
+}
+
+function Restore-LauncherChange([object]$change) {
+  if ($null -eq $change -or $change.State -eq 'unchanged') { return }
+  $source = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
+  $target = Join-Path $StateRoot 'protocol-launcher.vbs'
+  try {
+    if (-not [IO.File]::Exists($target)) { return }
+    $item = Get-Item -LiteralPath $target -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
+    $installed = [IO.File]::ReadAllBytes($target)
+    if (-not (Same-Bytes $installed ([IO.File]::ReadAllBytes($source)))) { return }
+    if ($change.State -eq 'created') {
+      [IO.File]::Delete($target)
+    } elseif ($change.State -eq 'upgraded') {
+      $temp = Join-Path $StateRoot ('.launcher.' + [guid]::NewGuid().ToString('N') + '.tmp')
+      $backup = Join-Path $StateRoot ('.launcher.' + [guid]::NewGuid().ToString('N') + '.bak')
+      try {
+        [IO.File]::WriteAllBytes($temp, [byte[]]$change.Previous)
+        [IO.File]::Replace($temp, $target, $backup)
+      } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+        if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+      }
+    }
+  } catch { }
 }
 
 function Deploy-Entry {
@@ -449,14 +501,17 @@ try {
     if (Active-Heartbeat) { $result.state = 'busy'; $result.reason = 'active-owner'; Emit-Result; exit 0 }
     $launcherSource = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
     foreach ($ownedFile in @(
-      @{ Target = $entryPath; Source = $EntrySource },
-      @{ Target = $launcherPath; Source = $launcherSource }
+      @{ Target = $entryPath; Source = $EntrySource; Legacy = $legacyEntryHashes },
+      @{ Target = $launcherPath; Source = $launcherSource; Legacy = $legacyLauncherHashes }
     )) {
       if ([IO.File]::Exists($ownedFile.Target)) {
         $item = Get-Item -LiteralPath $ownedFile.Target -Force
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
-            -not [IO.File]::Exists($ownedFile.Source) -or
-            -not (Same-Bytes ([IO.File]::ReadAllBytes($ownedFile.Target)) ([IO.File]::ReadAllBytes($ownedFile.Source)))) {
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or -not [IO.File]::Exists($ownedFile.Source)) {
+          $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
+        }
+        $actualBytes = [IO.File]::ReadAllBytes($ownedFile.Target)
+        if (-not (Same-Bytes $actualBytes ([IO.File]::ReadAllBytes($ownedFile.Source))) -and
+            (@($ownedFile.Legacy) -notcontains (Get-BytesSha256 $actualBytes))) {
           $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
         }
       }
@@ -497,18 +552,12 @@ try {
     if ($view.state -eq 'owned' -and $view.generation -ine $Generation -and (Active-Heartbeat $view.generation)) {
       $result.state = 'conflict'; $result.reason = 'active-other-owner'; Emit-Result; exit 0
     }
-    $launcherCreated = $false
+    $launcherChange = $null
     try {
-      $launcherCreated = Deploy-Launcher
+      $launcherChange = Deploy-Launcher
       Deploy-Entry
     } catch {
-      if ($launcherCreated) {
-        try {
-          if ((Is-OwnedFile $launcherPath $launcherMarker) -and (Same-Bytes ([IO.File]::ReadAllBytes($launcherPath)) ([IO.File]::ReadAllBytes((Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'))))) {
-            [IO.File]::Delete($launcherPath)
-          }
-        } catch { }
-      }
+      Restore-LauncherChange $launcherChange
       throw
     }
     $meta = [ordered]@{ schema = $schema; generation = $Generation.ToLowerInvariant(); command = $desiredCommand } | ConvertTo-Json -Compress
@@ -568,14 +617,7 @@ try {
       if ($created -and (Inspect).state -in @('absent', 'conflict')) {
         try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegistryPath, $false) } catch { }
       }
-      if ($launcherCreated) {
-        try {
-          $launcherSource = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
-          if ([IO.File]::Exists($launcherPath) -and (Same-Bytes ([IO.File]::ReadAllBytes($launcherPath)) ([IO.File]::ReadAllBytes($launcherSource)))) {
-            [IO.File]::Delete($launcherPath)
-          }
-        } catch { }
-      }
+      Restore-LauncherChange $launcherChange
       throw
     }
     $result.ok = $true; $result.state = 'owned'
