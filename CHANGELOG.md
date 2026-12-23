@@ -7,15 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
-## [4.1.0-rc.2] - 2026-12-23
-
-Preview release candidate. Not published yet to GitHub Releases or npm.
-
-### Fixed
-
-- Repair and transient recovery now go through the native ownership broker again. A failed first registration can be retried explicitly with **Repair notification button protocol**, transient failures back off up to three times, and a failed active repair reports loss of ownership instead of leaving stale success state.
-- Plugin teardown now waits for Windows protocol unregistration and refreshes cached protocol health after an explicit repair. Normal disable, reload and unload paths no longer start cleanup that is abandoned when the package or process exits.
-
 ## [4.1.0-rc.1] - 2026-12-23
 
 Preview release candidate. Not published yet to GitHub Releases or npm.
@@ -35,11 +26,14 @@ Preview release candidate. Not published yet to GitHub Releases or npm.
 
 ### Fixed
 
+- Repair and transient recovery now go through the native ownership broker again. A failed first registration can be retried explicitly with **Repair notification button protocol**, transient failures back off up to three times, and a failed active repair reports loss of ownership instead of leaving stale success state.
+- Plugin teardown now waits for Windows protocol unregistration and refreshes cached protocol health after an explicit repair. Normal disable, reload and unload paths no longer start cleanup that is abandoned when the package or process exits.
 - Unregistering a protocol generation now also removes its owned stable entry and launcher files when deregistration succeeds. Ownership checks accept the deployed bytes with CRLF or LF line endings, but modified, foreign or reparse-point files are preserved. This prevents a later official release from treating leftover preview launcher bytes as tampering after the preview is uninstalled.
 
 ### Verification
 
-- All 112 automated tests pass on this Windows host: 60 unit/service tests, 12 focus and attention-routing tests, 24 native Windows lifecycle tests and 16 macOS contract tests. Tests cover focus-free decisions with pure no-op dismissal and rejection of ambiguous flags or unauthorized attempts, plus live Loader reference updates for approval policy, reminder modes and presence timeouts. Native tests also cover migration from the exact released launcher, near-miss tamper refusal, failed-upgrade rollback, unregister cleanup of owned launchers with normalized line endings and preservation of modified files. macOS remains contract-tested only.
+- All 115 automated tests pass on this Windows host: 63 unit/service tests, 12 focus and attention-routing tests, 24 native Windows lifecycle tests and 16 macOS contract tests. Tests cover focus-free decisions with pure no-op dismissal and rejection of ambiguous flags or unauthorized attempts, live Loader reference updates for approval policy, reminder modes and presence timeouts, explicit repair after an initial registration failure, bounded transient retries and failed active repair reporting ownership loss. Native tests also cover migration from the exact released launcher, near-miss tamper refusal, failed-upgrade rollback, unregister cleanup of owned launchers with normalized line endings and preservation of modified files. macOS remains contract-tested only.
+- Real Windows DSH validation covered automatic registration, enable/disable/re-enable ownership handoff, refusal to overwrite foreign protocol files, manual repair from the failed state, notification button callback, and cleanup on uninstall.
 - A real foreground probe on this Windows host placed an owned sentinel window in front and invoked the deployed-style native entry from an isolated temporary protocol state. Dismissing the body and returning both allow-once and reject with `focus=0` left the sentinel foreground; the default action without `focus=0` moved foreground to DSH, confirming the probe detects real focus changes.
 - Modified PowerShell passed parser validation and eight asset scripts parsed successfully; the launcher grammar was exercised with `VBScript.RegExp`. Modified JavaScript passed `node --check`.
 
