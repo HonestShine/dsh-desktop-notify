@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.0-rc.2] - 2026-12-23
+
+Preview release candidate. Not published yet to GitHub Releases or npm.
+
+### Fixed
+
+- Repair and transient recovery now go through the native ownership broker again. A failed first registration can be retried explicitly with **Repair notification button protocol**, transient failures back off up to three times, and a failed active repair reports loss of ownership instead of leaving stale success state.
+- Plugin teardown now waits for Windows protocol unregistration and refreshes cached protocol health after an explicit repair. Normal disable, reload and unload paths no longer start cleanup that is abandoned when the package or process exits.
+
 ## [4.1.0-rc.1] - 2026-12-23
 
 Preview release candidate. Not published yet to GitHub Releases or npm.

@@ -1104,3 +1104,76 @@ test('Windows shell launches are restricted to fixed application URIs', () => {
     assert.throws(() => buildWindowsUriInvocation(uri), TypeError)
   }
 })
+
+test('protocol coordinator can repair a failed initial registration', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  let failRegister = true
+  const calls = []
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), renew: 10_000, poll: 10_000, ttl: 5000,
+    nativeBroker: async ({ action, args }) => {
+      calls.push(action)
+      if (action === 'register') {
+        if (failRegister) return { ok: false, reason: 'access-denied' }
+        confirmFakeOwner(root, args)
+      }
+      return { ok: true, state: 'owned', removed: true }
+    },
+  })
+  assert.equal((await coordinator.acquire()).state, 'failed')
+  failRegister = false
+  const repaired = await coordinator.repair()
+  assert.equal(repaired.ok, true)
+  assert.equal(repaired.state, 'active')
+  assert.deepEqual(calls, ['register', 'register'])
+  assert.equal((await coordinator.release()).removed, true)
+})
+
+test('protocol coordinator bounds transient retry and backs off to service', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  let attempts = 0
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), renew: 12, poll: 10_000, ttl: 1000,
+    nativeBroker: async ({ action, args }) => {
+      if (action === 'register') {
+        attempts++
+        if (attempts < 3) return { ok: false, reason: 'access-denied' }
+        confirmFakeOwner(root, args)
+      }
+      return { ok: true, state: 'owned', removed: true }
+    },
+  })
+  assert.equal((await coordinator.acquire()).state, 'failed')
+  const deadline = Date.now() + 700
+  while (!coordinator.status().ok && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(coordinator.status().ok, true)
+  assert.equal(attempts, 3)
+  await coordinator.release()
+})
+
+test('protocol coordinator reports a failed active repair and fences its registration', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  let registers = 0
+  const lost = []
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), renew: 10_000, poll: 10_000, ttl: 5000,
+    onLost: (reason) => lost.push(reason),
+    nativeBroker: async ({ action, args }) => {
+      if (action === 'register') {
+        registers++
+        if (registers > 1) return { ok: false, reason: 'access-denied' }
+        confirmFakeOwner(root, args)
+      }
+      return { ok: true, state: 'owned', removed: true }
+    },
+  })
+  assert.equal((await coordinator.acquire()).ok, true)
+  const repaired = await coordinator.repair()
+  assert.equal(repaired.ok, false)
+  assert.equal(repaired.state, 'failed')
+  assert.equal(lost.length, 1)
+  assert.equal((await coordinator.release()).removed, true)
+})

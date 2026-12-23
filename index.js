@@ -755,26 +755,32 @@ export default class DesktopNotifyService extends Service {
     })
   }
 
+  #disposing
+
   #dispose() {
-    if (this.disposed) return
+    if (this.#disposing !== undefined) return this.#disposing
     this.disposed = true
-    if (this.warmupTimer !== undefined) clearTimeout(this.warmupTimer)
-    try {
-      this.pendingApproval?.cancel?.()
-    } catch {
-      // The waterfall may already be unwound.
-    }
-    this.sound.stopAll()
-    this.attentionSound.stopAll()
-    this.notifier.clearAll()
-    if (typeof this.notifier.unregisterProtocol === 'function') {
-      void this.notifier.unregisterProtocol().then((result) => {
-        if (result.removed === true) this.log('notification action protocol unregistered')
-      }).catch((error) => {
-        this.log(`notification action protocol unregistration failed: ${messageOf(error)}`, 'warn')
-      })
-    }
-    this.presence.dispose()
+    this.#disposing = (async () => {
+      if (this.warmupTimer !== undefined) clearTimeout(this.warmupTimer)
+      try {
+        this.pendingApproval?.cancel?.()
+      } catch {
+        // The waterfall may already be unwound.
+      }
+      this.sound.stopAll()
+      this.attentionSound.stopAll()
+      this.notifier.clearAll()
+      this.presence.dispose()
+      if (typeof this.notifier.unregisterProtocol === 'function') {
+        try {
+          const result = await this.notifier.unregisterProtocol()
+          if (result.removed === true) this.log('notification action protocol unregistered')
+        } catch (error) {
+          this.log(`notification action protocol unregistration failed: ${messageOf(error)}`, 'warn')
+        }
+      }
+    })()
+    return this.#disposing
   }
 }
 
