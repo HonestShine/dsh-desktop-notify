@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.0.3] - 2026-12-23
+
+Stable patch release: adapts to DeepSeek Harness `0.3.0-rc.5` (2026-12-23). Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.0.3`.
+
+### Compatibility
+
+- Audited against DeepSeek Harness `0.3.0-rc.5` (2026-12-23). Plugin-facing event, approval/question request, settings and route contracts are unchanged versus `0.3.0-rc.4`; no runtime code changes were required.
+- `0.3.0-rc.5` is a 7-commit increment; the full tag-to-tag diff has 999 changed paths (almost all `package.json` version bumps), with source changes limited to the pwsh tool accepting an omitted `description` and terminal-card display for commands moved to a background job, plus tests, READMEs and snapshots. cordis 4.2.1 / schemastery 3.20.1 are unchanged from rc.4.
+- Host requirement remains `engines.dsh: >=0.2.0-rc.2 <0.4.0-0`; peer ranges remain `@deepseek-ai/cordis ^4.0.0` and `@deepseek-ai/schemastery ^3.18.0`.
+- Supported platforms remain Windows and macOS only (Linux is unsupported; DSH Web is not a target). macOS behavior is validated by contract tests with a simulated platform and `launchctl`, not on a real Mac host.
+- The package and lifecycle CLI version are `4.0.3`.
+
+### Verification
+
+- All 100 automated tests pass on this Windows host: 57 unit/service tests, 9 focus and attention-routing tests, 18 native Windows lifecycle tests and 16 macOS contract tests. macOS remains contract-tested only.
+- All checked JavaScript passed `node --check`.
+
 ## [4.0.2] - 2026-12-20
 
 Stable patch release: consolidates the protocol ownership hardening, focus-aware interaction routing and plain-reminder delivery fix. Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.0.2`.

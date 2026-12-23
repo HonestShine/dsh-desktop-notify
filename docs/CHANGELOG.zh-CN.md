@@ -7,6 +7,23 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.0.3] - 2026-12-23
+
+正式补丁版：适配 DeepSeek Harness `0.3.0-rc.5`（2026-12-23）。已发布到 GitHub Releases 与 npm：`@honorshine/dsh-desktop-notify@4.0.3`。
+
+### 兼容性
+
+- 按 DeepSeek Harness `0.3.0-rc.5`（2026-12-23）审计。与 `0.3.0-rc.4` 相比，插件相关的事件、审批/提问请求、设置与路由契约无变化，无需改动运行时代码。
+- `0.3.0-rc.5` 为 7 个提交的增量版本；完整 tag 对比共 999 个变更路径（绝大多数是 `package.json` 版本号），源码变化仅限 pwsh 工具接受省略 `description` 及终端卡片对超时转后台命令的展示，以及测试、README 与快照。cordis 4.2.1 / schemastery 3.20.1 与 rc.4 相同。
+- 宿主要求保持 `engines.dsh: >=0.2.0-rc.2 <0.4.0-0`；peer 范围保持 `@deepseek-ai/cordis ^4.0.0` 与 `@deepseek-ai/schemastery ^3.18.0`。
+- 支持平台仍仅 Windows 与 macOS（不支持 Linux；DSH Web 不是目标）。macOS 行为通过模拟平台与 `launchctl` 的契约测试验证，未在真实 Mac 主机上验证。
+- 包与生命周期 CLI 版本为 `4.0.3`。
+
+### 验证
+
+- 全部 100 项自动化测试在本机 Windows 通过：57 项单元/服务测试、9 项焦点与交互提醒分流测试、18 项 Windows 原生生命周期测试及 16 项 macOS 契约测试。macOS 仍仅做契约验证。
+- 被检查的 JavaScript 全部通过 `node --check`。
+
 ## [4.0.2] - 2026-12-20
 
 正式补丁版：整合协议归属加固、按焦点分流的交互提醒与普通提醒投递修复。已发布到 GitHub Releases 与 npm：`@honorshine/dsh-desktop-notify@4.0.2`。
