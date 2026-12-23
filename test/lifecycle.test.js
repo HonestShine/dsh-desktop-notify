@@ -339,6 +339,43 @@ test('fresh install registers only after the package operation', async (t) => {
   assert.match(view.command, /\\System32\\wscript\.exe" \/\/B \/\/Nologo "/iu)
 })
 
+test('runtime unregister removes the exact owned launchers, including a CRLF entry', async (t) => {
+  const h = await harness(t)
+  const generation = '44444444-4444-4444-8444-444444444444'
+  const registered = await h.controller.native({ action: 'register', generation })
+  assert.equal(registered.ok, true)
+  const entry = path.join(h.stateRoot, 'protocol-entry.ps1')
+  const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
+  // Windows text tooling can turn the owned LF entry into a byte-different
+  // CRLF copy. It is the same handler and must not survive unregistration.
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace(/\r?\n/gu, '\r\n'))
+  assert.notEqual(sha(readFileSync(entry)), sha(readFileSync(path.join(PACKAGE_DIR, 'assets', 'protocol-entry.ps1'))))
+
+  const result = await h.controller.native({ action: 'unregister', generation })
+  assert.equal(result.ok, true)
+  assert.equal(result.removed, true)
+  assert.equal(existsSync(entry), false)
+  assert.equal(existsSync(launcher), false)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'absent')
+})
+
+test('runtime unregister removes registration but preserves modified or foreign launchers', async (t) => {
+  const h = await harness(t)
+  const generation = '55555555-5555-4555-8555-555555555555'
+  assert.equal((await h.controller.native({ action: 'register', generation })).ok, true)
+  const entry = path.join(h.stateRoot, 'protocol-entry.ps1')
+  const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
+  const modified = Buffer.concat([readFileSync(launcher), Buffer.from("\r\n' modified by another owner\r\n")])
+  writeFileSync(launcher, modified)
+
+  const result = await h.controller.native({ action: 'unregister', generation })
+  assert.equal(result.ok, true)
+  assert.equal(result.removed, true)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'absent')
+  assert.equal(existsSync(entry), false)
+  assert.deepEqual(readFileSync(launcher), modified)
+})
+
 test('official 4.0.0 console registration is upgraded to the GUI launcher', async (t) => {
   const h = await harness(t)
   await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })

@@ -24,9 +24,13 @@ Preview release candidate. Not published yet to GitHub Releases or npm.
 - macOS behavior is unchanged; its managed notification path does not implement Windows approval action callbacks.
 - Package and lifecycle CLI version are `4.1.0-rc.1`. Formal releases and npm publication are managed separately from preview candidates.
 
+### Fixed
+
+- Unregistering a protocol generation now also removes its owned stable entry and launcher files when deregistration succeeds. Ownership checks accept the deployed bytes with CRLF or LF line endings, but modified, foreign or reparse-point files are preserved. This prevents a later official release from treating leftover preview launcher bytes as tampering after the preview is uninstalled.
+
 ### Verification
 
-- All 110 automated tests pass on this Windows host: 60 unit/service tests, 12 focus and attention-routing tests, 22 native Windows lifecycle tests and 16 macOS contract tests. Tests cover focus-free decisions with pure no-op dismissal and rejection of ambiguous flags or unauthorized attempts, plus live Loader reference updates for approval policy, reminder modes and presence timeouts. Native tests also cover migration from the exact released launcher, near-miss tamper refusal and failed-upgrade rollback. macOS remains contract-tested only.
+- All 112 automated tests pass on this Windows host: 60 unit/service tests, 12 focus and attention-routing tests, 24 native Windows lifecycle tests and 16 macOS contract tests. Tests cover focus-free decisions with pure no-op dismissal and rejection of ambiguous flags or unauthorized attempts, plus live Loader reference updates for approval policy, reminder modes and presence timeouts. Native tests also cover migration from the exact released launcher, near-miss tamper refusal, failed-upgrade rollback, unregister cleanup of owned launchers with normalized line endings and preservation of modified files. macOS remains contract-tested only.
 - A real foreground probe on this Windows host placed an owned sentinel window in front and invoked the deployed-style native entry from an isolated temporary protocol state. Dismissing the body and returning both allow-once and reject with `focus=0` left the sentinel foreground; the default action without `focus=0` moved foreground to DSH, confirming the probe detects real focus changes.
 - Modified PowerShell passed parser validation and eight asset scripts parsed successfully; the launcher grammar was exercised with `VBScript.RegExp`. Modified JavaScript passed `node --check`.
 

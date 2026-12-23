@@ -67,6 +67,17 @@ function Same-Bytes([byte[]]$left, [byte[]]$right) {
   return $true
 }
 
+function Same-OwnedText([byte[]]$left, [byte[]]$right) {
+  $normalize = { param([byte[]]$value) [Text.Encoding]::UTF8.GetString($value).Replace("`r`n", "`n").Replace("`r", "`n") }
+  return ((& $normalize $left) -ceq (& $normalize $right))
+}
+
+function Test-OwnedProtocolBytes([byte[]]$actual, [byte[]]$expected, [object[]]$legacy) {
+  if (Same-Bytes $actual $expected) { return $true }
+  if ($legacy -contains (Get-BytesSha256 $actual)) { return $true }
+  return Same-OwnedText $actual $expected
+}
+
 function Get-BytesSha256([byte[]]$bytes) {
   $hash = [Security.Cryptography.SHA256]::Create()
   try { return ([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() }
@@ -510,8 +521,7 @@ try {
           $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
         }
         $actualBytes = [IO.File]::ReadAllBytes($ownedFile.Target)
-        if (-not (Same-Bytes $actualBytes ([IO.File]::ReadAllBytes($ownedFile.Source))) -and
-            (@($ownedFile.Legacy) -notcontains (Get-BytesSha256 $actualBytes))) {
+        if (-not (Test-OwnedProtocolBytes $actualBytes ([IO.File]::ReadAllBytes($ownedFile.Source)) $ownedFile.Legacy)) {
           $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
         }
       }
@@ -536,6 +546,22 @@ try {
     }
     Remove-Owned
     Remove-OwnerRecord $Generation
+    # Runtime unregistration used to leave the stable handler files behind.
+    # Remove only bytes we deployed (or an exact earlier release, modulo line
+    # endings); a modified or foreign file is retained rather than overwritten.
+    $launcherSource = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
+    foreach ($ownedFile in @(
+      @{ Target = $entryPath; Source = $EntrySource; Legacy = $legacyEntryHashes },
+      @{ Target = $launcherPath; Source = $launcherSource; Legacy = $legacyLauncherHashes }
+    )) {
+      if (-not [IO.File]::Exists($ownedFile.Target) -or -not [IO.File]::Exists($ownedFile.Source)) { continue }
+      $item = Get-Item -LiteralPath $ownedFile.Target -Force
+      if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+      $actualBytes = [IO.File]::ReadAllBytes($ownedFile.Target)
+      $expectedBytes = [IO.File]::ReadAllBytes($ownedFile.Source)
+      if (-not (Test-OwnedProtocolBytes $actualBytes $expectedBytes $ownedFile.Legacy)) { continue }
+      try { [IO.File]::Delete($ownedFile.Target) } catch { }
+    }
     $result.ok = $true; $result.removed = $true; $result.state = 'absent'
     Emit-Result
     exit 0
