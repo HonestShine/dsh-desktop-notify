@@ -10,7 +10,7 @@ If Len(uri) < 1 Or Len(uri) > 2048 Then WScript.Quit 12
 If InStr(uri, Chr(34)) > 0 Or InStr(uri, Chr(37)) > 0 Then WScript.Quit 13
 
 Set pattern = New RegExp
-pattern.Pattern = "^dshnotify:\?token=[0-9A-Fa-f.-]{73}&decision=[A-Za-z0-9_-]{1,64}$"
+pattern.Pattern = "^dshnotify:\?token=[0-9A-Fa-f.-]{73}(&decision=[A-Za-z0-9_-]{1,64}(&focus=0)?|&noop=1)$"
 If Not pattern.Test(uri) Then WScript.Quit 14
 
 Set shell = CreateObject("WScript.Shell")

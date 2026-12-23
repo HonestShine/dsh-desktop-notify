@@ -174,6 +174,43 @@ test('foreground cue still follows its own switch when notification toggles are 
   }
 })
 
+test('approval focus policy is forwarded independently of onlyWhenHidden', async () => {
+  for (const onlyWhenHidden of [true, false]) {
+    for (const focusOnClick of [undefined, true, false]) {
+      const approvalConfig = { enabled: true, onlyWhenHidden, ...(focusOnClick === undefined ? {} : { focusOnClick }) }
+      const h = harness('win32', { approval: approvalConfig })
+      try {
+        if (onlyWhenHidden) h.service.presence.update({ clientId: 'foreground', focused: false })
+        assert.equal(await h.handlers.get('approval/request')[0](approval(), h.next), 'allowed-once')
+        assert.equal(h.calls.toasts.length, 1)
+        assert.equal(h.calls.toasts[0].focusOnClick, focusOnClick !== false)
+        assert.equal(h.calls.toasts[0].actions.length, 2)
+      } finally {
+        h.close()
+      }
+    }
+  }
+})
+
+test('generic plugin notifications do not inherit the approval focus policy', async () => {
+  const h = harness('win32', { approval: { focusOnClick: false, onlyWhenHidden: false } })
+  try {
+    await h.service.show({
+      title: 'Deployment ready', body: 'Open the release page.', actions: [{ id: 'open', label: 'Open' }],
+    })
+    assert.equal(h.calls.toasts.length, 1)
+    assert.equal(Object.hasOwn(h.calls.toasts[0], 'focusOnClick'), false)
+    assert.deepEqual(h.calls.toasts[0].actions, [{ id: 'open', label: 'Open' }])
+    h.service.presence.update({ clientId: 'foreground', focused: false })
+    await h.handlers.get('user-questions/request')[0](question(), h.next)
+    await flush()
+    assert.equal(h.calls.toasts.length, 2)
+    assert.equal(Object.hasOwn(h.calls.toasts[1], 'focusOnClick'), false)
+  } finally {
+    h.close()
+  }
+})
+
 test('attention switches and silent mode never suppress background notifications', async () => {
   for (const config of [
     { attention: { enabled: false } },

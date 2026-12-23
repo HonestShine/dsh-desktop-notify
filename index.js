@@ -524,6 +524,7 @@ export default class DesktopNotifyService extends Service {
         title: copy.title,
         body: copy.body,
         actions,
+        focusOnClick: this.config.approval.focusOnClick !== false,
         silent: cued,
         timeoutMs: effectiveTimeoutMs,
         timeoutSeconds: Math.max(5, Math.ceil(effectiveTimeoutMs / 1000)),

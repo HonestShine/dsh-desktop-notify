@@ -18,7 +18,8 @@ DeepSeek Harness 桌面端的原生通知插件：在系统通知里直接处理
 - **会话标题**：通知正文优先使用会话标题，退回到工作目录名。
 - **铃铛入口**：设置左侧导航的「通知提醒」使用铃铛图标（0.2.2+ 走原生 `settings.section.icon`；0.2.0/0.2.1 走 DOM 补丁，结构变化时静默回落到默认齿轮）。
 - **自定义铃声**：`system` / `bundled` / `custom` / `none` 四种模式，设置页可试听；文件铃声 8 秒封顶，回窗立即停止。
-- **交互提示音**：权限确认与提问（含计划征询）触发时播放独立提示音，**与通知铃声分开配置**，且**不受窗口焦点限制**——窗口在前台也响；同样支持 `bundled` / `custom` / `none` 与试听。
+- **交互提示音**：权限确认与提问（含计划征询）触发时**仅在 DSH 是活动窗口时**播放独立提示音；在后台时改用系统通知与配置的通知铃声。交互提示音与通知铃声分开配置，支持 `bundled` / `custom` / `none` 与试听。
+- **审批通知点击聚焦（Windows）**：可独立控制点击审批通知是否激活 DSH，不受“仅后台接管”开关影响；默认保持原有激活行为。
 - **可复用服务**：Host 注册 `ctx.desktopNotify`，其他插件可调用 `show()` 弹出带按钮的通知。
 - **Windows 通知身份**：按顺序尝试候选——`windows.appId`（支持分号分隔多个）、环境变量 `DSH_NOTIFY_AUMIDS`、安装包注册的 `DeepSeek Harness.lnk` 的 AppUserModelID、最后是内置兜底值。每个候选都会用 WinRT notifier 的 `Setting` 校验是否真的被 Windows 注册，因此通知头能显示真实应用名与图标；最终采用的身份、来源与校验状态会出现在状态接口与设置页。
 - **程序化提问提醒**：`run_code` 内调用的 `ask_user_question` 不会触发 `user-questions/request`，因此额外监听工具分发事件；两条路径共享「会话 + 问题摘要」的 5 秒去重键，同一提问不会提醒两次，并发会话也不会互相吞掉。
@@ -160,7 +161,9 @@ node bin/dsh-notify-lifecycle.js status --profile web
 3. 系统通知出现「拒绝 / 允许一次」；点击后工具立即继续或被拒。
 4. 如果切回 DSH 窗口，通知会被关闭并改由应用内审批面板处理。
 
-窗口在前台时不会弹通知，直接使用原生面板；但**交互提示音仍会响**（见下方「铃声」）。
+在 Windows 上关闭「点击审批通知时激活 DSH」后，可直接点击通知按钮或在点击正文关闭通知时，不离开当前前台窗口。两个按钮仍会立即回传审批结果；该选项不影响其他通知或 macOS。
+
+窗口在前台时不会弹通知，直接使用原生面板；此时 DSH 是活动窗口，**交互提示音会响**。窗口在后台时改用系统通知和配置的通知铃声（见下方「铃声」）。
 
 ### 其他提醒
 
@@ -183,7 +186,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 
 - 默认播放内置 `assets/alert.wav`（三连上行短音），与通知铃声明显不同；
 - `custom` 可选自定义 `.wav`，`none` 静音；
-- **不受窗口焦点限制**：窗口在前台、显示的是应用内审批面板时也会响（这是与通知铃声的关键区别）；
+- **仅在 DSH 是活动窗口时播放**：窗口在前台、显示应用内审批面板或提问提示时播放交互提示音；DSH 在后台时改用系统通知与配置的通知铃声，后台提醒不再播放交互提示音；
 - 同一提示 800ms 内只会响一次，避免审批/提问同时到达时叠音；Windows 上会同时静音该次交互 toast 的自带提示音，避免双响。
 
 「试听」按钮会按当前模式实际播放一次。文件铃声是提示音而不是播放器：最长 8 秒，窗口回到前台会立即停止。
@@ -197,6 +200,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 | `enabled` | `true` | 插件总开关 |
 | `approval.enabled` | `true` | 接管权限确认通知 |
 | `approval.onlyWhenHidden` | `true` | 仅窗口不在前台时接管 |
+| `approval.focusOnClick` | `true` | Windows：点击审批通知正文或按钮时激活 DSH；设为 `false` 可回传结果但不改变当前前台窗口 |
 | `approval.timeoutSeconds` | `30` | 通知等待上限（5–300） |
 | `events.question` | `true` | 提问提醒 |
 | `events.turnEnd` | `true` | 任务完成提醒 |
@@ -205,7 +209,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 | `sound.mode` | `bundled` | `system` / `bundled` / `custom` / `none` |
 | `sound.file` | `""` | 自定义音频绝对路径 |
 | `sound.systemName` | `""` | Windows/macOS 系统声音名覆盖 |
-| `attention.enabled` | `true` | 权限确认 / 提问时播放交互提示音（窗口在前台也响） |
+| `attention.enabled` | `true` | DSH 为活动窗口时在权限确认 / 提问播放交互提示音；后台改用通知和通知铃声 |
 | `attention.mode` | `bundled` | 交互提示音来源：`bundled` / `custom` / `none` |
 | `attention.file` | `""` | 自定义交互提示音的绝对路径 |
 | `windows.appId` | `""` | 可选：手工指定 Windows AppUserModelID；留空自动读取已注册的 `DeepSeek Harness.lnk` |
@@ -239,7 +243,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 
 ## 架构
 
-- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/macos-service.js`（向 `assets/macos-notification-agent.mjs` 发送认证后的回环请求）与 `lib/macos.js`（bundle id 检测），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音由 `attention.enabled` 与 `attention.mode` 独立控制，不受窗口焦点或通知开关抑制；审批、提问瀑布与程序化提问共用 800ms 节流，提问先去重再播放提示音。
+- **Host 插件**（`index.js`）：注册 Cordis Service `desktopNotify`；监听 `approval/request`（`prepend + global`）、`user-questions/request`、`tool/ptc-dispatch-start|dispatch`、`agent/status`、`agent/error`、`agent/disposed`，并只读订阅 `session/event`（结束原因 + 回复文本，按会话有界缓存）；Windows 走 `lib/winrt.js`（WinRT toast + 协议回传 + `assets/resolve-aumid.ps1` 解析通知身份），macOS 走 `lib/macos-service.js`（向 `assets/macos-notification-agent.mjs` 发送认证后的回环请求）与 `lib/macos.js`（bundle id 检测），`lib/sound.js` 播放通知铃声与交互提示音（两个独立 `SoundPlayer`，8 秒封顶、可立即停止），`lib/presence.js` 维护多窗口焦点；交互提示音由 `attention.enabled` 与 `attention.mode` 控制，只有新鲜的焦点报告表明 DSH 是活动窗口时播放，后台提示改走配置的通知铃声；审批、提问瀑布与程序化提问共用 800ms 节流，提问先去重再播放提示音。
 - **通知服务**（`assets/macos-notification-agent.mjs`）：每用户代理只在临时回环端口接受有大小限制、带时间戳和 HMAC 认证、随机标识仅可使用一次的请求。它把经校验的通知载荷映射到固定可执行文件和参数，不经过 shell，也不接受调用方选择的标志；并发 helper 进程有上限，关闭时只删除自己的就绪记录。密钥是仅当前用户可读的 32 字节随机文件。注册由控制器（`lib/macos-lifecycle.js`）独占管理；观察端和插件不会直接调用 `launchctl` 或修改 plist。
 - **Client 插件**（`client.js`）：始终上报窗口焦点、空闲时间与 locale；在 `settings.section` 注册配置页，通过 `ctx.configForms.get('desktop-notify')` 读写 Host 配置，通过同源 `/desktop-notify/*` 路由做测试、试听、状态查询、诊断与 Windows 协议修复；0.2.2+ 注册原生 `settings.section.icon`，0.2.0/0.2.1 用 DOM 补丁（`data-shortcut-modal="settings"` + 标签 `<span>`），失败时保留外壳默认齿轮。
 - **HTTP 路由**：`/desktop-notify/status|health|presence|test|preview-sound|preview-attention|open-notification-settings|repair-windows|debug|report|silence`，全部经过 `ctx.connection.requestRejection(req)` 鉴权，JSON body 上限 16 KiB。

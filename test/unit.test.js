@@ -160,6 +160,47 @@ test('plain reminder toasts do not require an interactive action protocol', () =
     soundMode: 'bundled',
   }, { generation: '8ad5d8f0-56e8-4e7c-918e-76e5a5f3e8db' })
   assert.match(interactive, /token=8ad5d8f0-56e8-4e7c-918e-76e5a5f3e8db\.7c02a4c5-3c17-43d8-82a5-3b18e6d7f9a2&amp;decision=allow-once/u)
+
+  const suppressedReminder = buildNotificationToastXml({
+    title: 'Still a reminder', body: 'No actions.', actions: [], token, focusOnClick: false, soundMode: 'bundled',
+  }, undefined)
+  assert.match(suppressedReminder, /launch="dsh:\/\/open"/u)
+  assert.doesNotMatch(suppressedReminder, /noop=1|focus=0|undefined/u)
+})
+
+test('approval focus policy is opt-in and stays scoped to actionable notifications', () => {
+  const generation = '8ad5d8f0-56e8-4e7c-918e-76e5a5f3e8db'
+  const token = '7c02a4c5-3c17-43d8-82a5-3b18e6d7f9a2'
+  const input = {
+    title: 'Approval needed',
+    body: 'Allow this tool?',
+    actions: [{ id: 'reject', label: 'Reject' }, { id: 'allow-once', label: 'Allow once' }],
+    token,
+    soundMode: 'bundled',
+  }
+  const baseline = buildNotificationToastXml(input, { generation })
+  assert.match(baseline, /launch="dsh:\/\/open"/u)
+  assert.match(baseline, new RegExp(`token=${generation}\\.${token}&amp;decision=reject"`, 'u'))
+  assert.match(baseline, new RegExp(`token=${generation}\\.${token}&amp;decision=allow-once"`, 'u'))
+  assert.doesNotMatch(baseline, /focus=0|noop=1|undefined/u)
+  assert.equal(buildNotificationToastXml({ ...input, focusOnClick: true }, { generation }), baseline)
+
+  const noFocus = buildNotificationToastXml({ ...input, focusOnClick: false }, { generation })
+  assert.match(noFocus, new RegExp(`arguments="dshnotify:\\?token=${generation}\\.${token}&amp;decision=reject&amp;focus=0"`, 'u'))
+  assert.match(noFocus, new RegExp(`arguments="dshnotify:\\?token=${generation}\\.${token}&amp;decision=allow-once&amp;focus=0"`, 'u'))
+  assert.match(noFocus, new RegExp(`launch="dshnotify:\\?token=${generation}\\.${token}&amp;noop=1"`, 'u'))
+  assert.doesNotMatch(noFocus, /dsh:\/\/open|undefined/u)
+  assert.equal((noFocus.match(/noop=1/gu) ?? []).length, 1)
+  assert.equal((noFocus.match(/focus=0/gu) ?? []).length, 2)
+
+  // "noop" remains a legal plugin action id; it is not the body-click marker.
+  const pluginNoop = buildNotificationToastXml({
+    ...input, token: '22222222-2222-4222-8222-222222222222',
+    actions: [{ id: 'noop', label: 'Keep working' }],
+  }, { generation })
+  assert.match(pluginNoop, /launch="dsh:\/\/open"/u)
+  assert.match(pluginNoop, /&amp;decision=noop"/u)
+  assert.doesNotMatch(pluginNoop, /&amp;noop=1|focus=0/u)
 })
 
 test('buildToastXml carries the app logo override when one is resolved', () => {
@@ -218,7 +259,21 @@ test('native protocol activation accepts only canonical leasing URIs', () => {
   assert.match(source, /owner\.json/u)
   assert.doesNotMatch(source, /Get-ChildItem -LiteralPath \$leases/u)
   assert.match(source, /Start-Process -FilePath 'dsh:\/\/open'/u)
+  assert.match(source, /\$match\.Groups\[2\]\.Success/u)
+  assert.match(source, /EndsWith\('&focus=0'/u)
+  assert.match(source, /if \(-not \$suppressFocus\)/u)
   assert.doesNotMatch(source, /Invoke-Expression|iex |FromBase64String/u)
+  const launcher = readFileSync(fileURLToPath(new URL('../assets/protocol-launcher.vbs', import.meta.url)), 'utf8')
+  assert.ok(launcher.includes('(&decision=[A-Za-z0-9_-]{1,64}(&focus=0)?|&noop=1)$'))
+})
+
+test('client exposes the approval focus switch for Windows only', () => {
+  const source = readFileSync(fileURLToPath(new URL('../client.js', import.meta.url)), 'utf8')
+  assert.match(source, /focusOnClick: '点击审批通知时激活 DSH'/u)
+  assert.match(source, /focusOnClick: 'Focus DSH when clicking an approval notification'/u)
+  assert.match(source, /status\?\.platform === 'win32' \? \[row\(t\('focusOnClick'\)/u)
+  assert.match(source, /checked: approval\.focusOnClick !== false/u)
+  assert.match(source, /write\(\['approval', 'focusOnClick'\], next\)/u)
 })
 
 test('native broker removes only exact owned registry topology and generation', () => {
@@ -559,6 +614,7 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
   const defaults = normalizeConfig({})
   assert.equal(defaults.enabled, true)
   assert.equal(defaults.approval.timeoutSeconds, 30)
+  assert.equal(defaults.approval.focusOnClick, true)
   assert.equal(defaults.sound.mode, 'bundled')
   assert.equal(defaults.windows.appId, '')
   assert.equal(defaults.windows.duration, 'long')
@@ -571,7 +627,7 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
 
   const clamped = normalizeConfig({
     enabled: false,
-    approval: { timeoutSeconds: 999, onlyWhenHidden: false },
+    approval: { timeoutSeconds: 999, onlyWhenHidden: false, focusOnClick: false },
     sound: { mode: 'nope' },
     attention: { enabled: false, mode: 'nope', file: 7 },
     presence: { staleSeconds: 5, idleSeconds: -3 },
@@ -580,6 +636,9 @@ test('normalizeConfig fills defaults and clamps ranges', () => {
   assert.equal(clamped.enabled, false)
   assert.equal(clamped.approval.timeoutSeconds, 300)
   assert.equal(clamped.approval.onlyWhenHidden, false)
+  assert.equal(clamped.approval.focusOnClick, false)
+  assert.equal(normalizeConfig({ approval: { focusOnClick: 'false' } }).approval.focusOnClick, true)
+  assert.equal(normalizeConfig({ approval: { focusOnClick: true } }).approval.focusOnClick, true)
   assert.equal(clamped.sound.mode, 'bundled')
   assert.equal(clamped.attention.enabled, false)
   assert.equal(clamped.attention.mode, 'bundled')

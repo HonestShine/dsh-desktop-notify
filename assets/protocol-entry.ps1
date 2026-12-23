@@ -11,14 +11,18 @@ $ErrorActionPreference = 'Stop'
 
 try {
   if ($Uri.Length -eq 0 -or $Uri.Length -gt 2048 -or $Uri.IndexOfAny([char[]]"`r`n`0") -ge 0) { exit 2 }
-  $match = [regex]::Match($Uri, '^dshnotify:\?token=([0-9a-fA-F.-]{73})&decision=([A-Za-z0-9_-]{1,64})$')
+  $match = [regex]::Match($Uri, '^dshnotify:\?token=([0-9a-fA-F.-]{73})(?:&decision=([A-Za-z0-9_-]{1,64})(?:&focus=0)?|&noop=1)$')
   if (-not $match.Success) { exit 3 }
+  # Body clicks ask only for dismissal. Return before reading directories or
+  # writing an intent, and never launch the app or consume a pending approval.
+  if (-not $match.Groups[2].Success) { exit 0 }
   $parts = $match.Groups[1].Value.Split('.')
   if ($parts.Length -ne 2) { exit 4 }
   $activation = [guid]::Empty
   $token = [guid]::Empty
   if (-not [guid]::TryParse($parts[0], [ref]$activation) -or -not [guid]::TryParse($parts[1], [ref]$token)) { exit 5 }
   $decision = $match.Groups[2].Value
+  $suppressFocus = $Uri.EndsWith('&focus=0', [StringComparison]::Ordinal)
 
   $root = $PSScriptRoot
   $rootInfo = Get-Item -LiteralPath $root -Force
@@ -77,5 +81,7 @@ try {
 }
 
 # Focusing the already-installed Harness is best effort and uses no URI data.
-try { Start-Process -FilePath 'dsh://open' -ErrorAction SilentlyContinue | Out-Null } catch { }
+if (-not $suppressFocus) {
+  try { Start-Process -FilePath 'dsh://open' -ErrorAction SilentlyContinue | Out-Null } catch { }
+}
 exit 0
