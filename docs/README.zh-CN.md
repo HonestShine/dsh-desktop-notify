@@ -145,7 +145,7 @@ node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
 
-控制器检测到 DSH 仍在运行会拒绝操作。Windows 上它安装包、注册自己拥有的 `dshnotify:` 协议并核对完整拓扑；macOS 上它注册每用户通知 LaunchAgent：控制器把独立 Node 运行时、消息代理和随依赖提供的 `terminal-notifier.app` 固定到自己的状态目录，再通过 `launchctl` 加载任务。macOS 运行时必须是独立的 Node.js 22+ 可执行文件；如果 DSH 本身运行在 Electron 上，请在调用控制器前用 `DSH_NOTIFY_NODE` 指向该可执行文件。Electron 应用二进制不能复制为后台服务运行时。每次安装、更新、修复和卸载都会在改变状态前保存带校验和的备份并写入预写日志。macOS 更新和修复会核对 plist 内容、文件归属与代际哈希，切换活动代际，按需重启受管任务，并要求精确匹配的新代返回经过认证的健康响应。卸载先注销并验证不存在，再调用 `dsh plugin` 移除包并确认两侧均已消失。任何一步失败都会恢复原来的包与注册；卸载最多尝试三次，每次重试前恢复先前可用的安装。外来、被修改或归属不明的注册不会被覆盖或删除。若进程在事务中途被终止，请关闭 DSH 后先运行 `node bin/dsh-notify-lifecycle.js recover` 再重试。普通 `dsh plugin add/remove` 不提供这套跨包事务。
+控制器检测到 DSH 仍在运行会拒绝操作。Windows 上它安装包、注册自己拥有的 `dshnotify:` 协议并核对完整拓扑；macOS 上它注册每用户通知 LaunchAgent：控制器把独立 Node 运行时、消息代理和随依赖提供的 `terminal-notifier.app` 固定到自己的状态目录，再通过 `launchctl` 加载任务。macOS 运行时必须是独立的 Node.js 22+ 可执行文件；如果 DSH 本身运行在 Electron 上，请在调用控制器前用 `DSH_NOTIFY_NODE` 指向该可执行文件。Electron 应用二进制不能复制为后台服务运行时。每次安装、更新、修复和卸载都会在改变状态前保存带校验和的备份并写入预写日志。macOS 更新和修复会核对 plist 内容、文件归属与代际哈希，切换活动代际，按需重启受管任务，并要求精确匹配的新代返回经过认证的健康响应。卸载先注销并验证不存在，再调用 `dsh plugin` 移除包并确认两侧均已消失。任何一步失败都会恢复原来的包与注册；卸载最多尝试三次，每次重试前恢复先前可用的安装。外来、被修改或归属不明的注册不会被覆盖或删除。macOS 的回滚与重试会在 bootout 和删除 plist 之前重新核对归属，因此并发替换的 plist 会被保留；卸载清理只删除控制器代际目录中名称符合 UUID 的普通代际或暂存目录，其他条目原样保留。若进程在事务中途被终止，请关闭 DSH 后先运行 `node bin/dsh-notify-lifecycle.js recover` 再重试；若 DSH 仍在运行，恢复会拒绝继续未完成事务。普通 `dsh plugin add/remove` 不提供这套跨包事务。
 - 上面命令里的 profile 是 `web`（`dsh web` 用的 profile）。桌面端（Electron）的 `desktop` profile 由应用自己管理，CLI 会拒绝 `--profile desktop`，请改用桌面端内置的 `plugin_manager` 安装同一目录或 tarball。
 - **通知服务生命周期**：启用时先取得带心跳的 generation 租约，再向 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1` 部署带所有权标记的稳定 PowerShell 入口及 GUI 子系统启动垫片，成功后才注册 `HKCU\Software\Classes\dshnotify`。注册的命令通过 `wscript.exe` 启动垫片，不创建控制台窗口；垫片只接受规范协议参数，并以固定的隐藏窗口参数运行稳定入口。原生事务锁串行化注册，拒绝覆盖其他存活所有者或外来/被修改的注册键或启动文件。官方 4.0.0 的控制台注册仅用于经核对的升级迁移。禁用或卸载先撤下自己的租约，再仅删除与当前 generation 及完整拥有拓扑精确匹配的注册；修改过或属于新实例的注册绝不误删。注销成功后还会清理本次部署的稳定入口与启动器文件，仅接受精确字节或换行归一后相同的文本，保留被修改、外来或重解析点文件。清理操作只删除与官方包字节完全一致的协议文件。进程被强杀或机器断电留下的状态不会在发生瞬间被清理：旧租约过期后，下一次获取所有权（启动、启用或修复）会由原生补偿清除陈旧 generation 心跳、孤立 inbox 及自身中断留下的临时文件；存活所有者仍构成冲突，外来、被修改或重解析点文件仍阻止接管。
 - Windows 与 macOS 卸载都请用上面的 `dsh-notify-lifecycle uninstall`，不要只执行 `dsh plugin --profile web remove`：这会绕过外部控制器，在 Windows 留下协议注册，或在 macOS 留下 LaunchAgent。
@@ -239,7 +239,7 @@ node bin/dsh-notify-lifecycle.js status --profile web
 - 通知通过标签为 `com.honorshine.dsh-desktop-notify.notification-service` 的每用户 LaunchAgent 投递。只能通过 `dsh-notify-lifecycle` 注册、修复、查询状态或注销；直接移除插件包会留下失效任务。
 - 服务把固定版本的运行时、helper 与仅当前用户可读的凭据保存在 `~/Library/Application Support/dsh-desktop-notify/lifecycle/v2`；它不从可替换的插件包加载可执行文件。服务缺失、不健康、未注册或活动代不匹配时通知会明确失败，不静默启动临时 terminal-notifier 进程。
 - macOS 受管服务不支持 `macos.customNotifierPath`；要使用通知必须清空该设置。
-- 本次预览的 macOS LaunchAgent 路径、通知权限、真实桌面投递及真实 `launchctl` 下的恢复仅通过代码与模拟控制器契约测试核对，尚未在 Mac 主机实际执行。Windows 仍是本机实际验证的原生平台。
+- 本次预览的 macOS LaunchAgent 路径、通知权限、真实桌面投递及真实 `launchctl` 下的恢复仅通过代码与模拟控制器契约测试核对，尚未在 Mac 主机实际执行。macOS 自动化测试还覆盖 DSH 运行中拒绝恢复活动事务、回滚时保留并发出现的外来 plist，以及卸载时保留代际缓存目录中的无关条目；这些仍是模拟契约测试，不等同于真实 macOS 验证。Windows 仍是本机实际验证的原生平台。
 
 ## 架构
 

@@ -14,16 +14,17 @@ Preview release candidate. Not published yet to GitHub Releases or npm. It super
 ### Added
 
 - Add startup compensation for Windows protocol state left by a force-killed process or power loss. On the next acquire after the previous lease expires, the native broker clears stale generation heartbeats, orphaned inboxes and its own interrupted temporary files before ownership is registered. This is recovery on a later startup, enable or repair, not an asynchronous action at the instant a process dies.
+- Harden the macOS lifecycle controller: active-journal recovery now refuses to continue while DSH is running and leaves the journal and prepared generation untouched. Rollback and uninstall retries revalidate that the managed LaunchAgent and plist are still owned before bootout or removal, preserving a concurrently replaced foreign plist. Successful uninstall cleans only UUID-named regular generation or interrupted staging directories and leaves unrelated generation-cache entries intact.
 
 ### Behavior and compatibility
 
 - Compensation preserves the existing ownership boundary: a live owner remains a conflict, and foreign, modified or reparse-point handlers are never overwritten or removed. Only files with the exact current or known released bytes are reclaimable; a partial uninstall with no remaining ownership record still removes those verified owned bytes.
 - Normal disable, explicit repair after a failed registration, transactional rollback and uninstall keep their existing behavior. Package and lifecycle CLI version are `4.1.0-rc.2`; formal releases and npm publication remain separate from preview candidates.
-- macOS behavior is unchanged. Its lifecycle is covered only by simulated contract tests on the Windows development host and has not been tested on real Mac hardware.
+- macOS hardening is covered only by simulated contract tests on the Windows development host and has not been tested on real Mac hardware.
 
 ### Verification
 
-- All 130 automated tests pass after the final changes, including native Windows tests that force-kill a child coordinator and verify cleanup by the next process, clean an expired simulated power-loss generation, preserve live owners and foreign or modified files, and cover normal unregister, failed repair recovery and transactional rollback. macOS coverage remains automated simulation only.
+- All 133 automated tests pass after the final changes, including native Windows tests that force-kill a child coordinator and verify cleanup by the next process, clean an expired simulated power-loss generation, preserve live owners and foreign or modified files, and cover normal unregister, failed repair recovery and transactional rollback. macOS coverage includes 19 simulated contract tests and remains automated simulation only; the added cases cover refusal to recover while DSH is running, preservation of a foreign plist during rollback and preservation of unrelated generation-cache entries during uninstall.
 
 ## [4.1.0-rc.1] - 2026-12-23
 

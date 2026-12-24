@@ -483,3 +483,69 @@ test('recover removes a switched-in generation before registration leaves the fr
   assert.equal(installed.registration, 'managed-launch-agent')
   assert.equal((await h.controller.status()).ok, true)
 })
+
+test('recover refuses an active journal while DSH is running and leaves it untouched', async (t) => {
+  const h = await harness(t)
+  const prepared = await h.preparePayload('1.0.0')
+  const generationDir = path.join(h.stateRoot, 'generations', prepared.generation)
+  const journal = path.join(h.stateRoot, 'transactions', 'journal.json')
+  const tx = {
+    id: randomUUID(), kind: 'install', phase: 'prepared', profile: 'work', steps: [], createdAt: new Date().toISOString(), activeGeneration: prepared.generation,
+  }
+  const before = JSON.stringify(tx)
+  writeFileSync(journal, before)
+  let running = true
+  h.controller.isHostRunning = async () => running
+  await assert.rejects(h.controller.recover(), (error) => error.code === 'host-running')
+  assert.equal(readFileSync(journal, 'utf8'), before)
+  assert.equal(readFileSync(path.join(generationDir, 'manifest.json'), 'utf8').includes(prepared.generation), true)
+
+  running = false
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.ok, true)
+  assert.equal(recovered.phase, 'rolled-back')
+  assert.equal(existsSync(generationDir), false)
+})
+
+test('macOS rollback preserves a foreign plist that appears before registration restoration', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  await h.controller.repair({ profile: 'work' })
+  const plist = launchAgentPlistPath(h.env)
+  const originalDsh = h.dsh
+  h.controller.dsh = async (args) => {
+    if (args.includes('remove')) {
+      writeFileSync(plist, 'FOREIGN-PLIST-DURING-UNINSTALL\n')
+      return { ok: false, stderr: 'injected remove failure after foreign registration appeared' }
+    }
+    return await originalDsh(args)
+  }
+  await assert.rejects(h.controller.uninstall({ profile: 'work' }), (error) => (
+    error.code === 'recovery-required' && /refusing to unregister an unrecognized registration/u.test(error.message)
+  ))
+  assert.equal(readFileSync(plist, 'utf8'), 'FOREIGN-PLIST-DURING-UNINSTALL\n')
+  assert.equal(h.launchd.loaded, false)
+  assert.equal((await h.controller.status()).service.state, 'foreign')
+
+  // The foreign owner removes its own file; recover may then finish only the
+  // recorded transaction and restore the original managed registration.
+  rmSync(plist)
+  h.controller.dsh = originalDsh
+  const recovered = await h.controller.recover()
+  assert.equal(recovered.ok, true)
+  assert.equal(h.launchd.loaded, true)
+  assert.equal((await h.controller.status()).service.state, 'registered')
+})
+
+test('macOS uninstall removes only UUID-named owned generations and preserves foreign entries', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  await h.controller.repair({ profile: 'work' })
+  const generations = path.join(h.stateRoot, 'generations')
+  const foreign = path.join(generations, 'foreign-cache')
+  mkdirSync(foreign)
+  writeFileSync(path.join(foreign, 'keep.txt'), 'not owned by the notification controller')
+  await h.controller.uninstall({ profile: 'work' })
+  assert.equal(readFileSync(path.join(foreign, 'keep.txt'), 'utf8'), 'not owned by the notification controller')
+  assert.deepEqual(readdirNames(generations), ['foreign-cache'])
+})
