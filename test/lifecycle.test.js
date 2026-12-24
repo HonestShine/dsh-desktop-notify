@@ -1,21 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   LifecycleController, LifecycleError, classifySnapshot, defaultProfileRoot, desiredProtocolCommand,
   nativeBroker, previousProtocolCommand,
 } from '../lib/lifecycle.js'
 import { powershellPath, wscriptPath } from '../lib/winrt-paths.js'
+import { ProtocolCoordinator } from '../lib/protocol.js'
 
 const PACKAGE_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const PACKAGE_NAME = '@honorshine/dsh-desktop-notify'
+const PACKAGE_VERSION = JSON.parse(readFileSync(path.join(PACKAGE_DIR, 'package.json'), 'utf8')).version
 const OLD_GENERATION = '11111111-1111-4111-8111-111111111111'
 const LEGACY_LAUNCHER_SHA256 = '2b3fa8c826f7623603dfa9390743fdb47ce9ab3b36f4ce7115456d28448d754d'
 
@@ -324,9 +326,175 @@ test('native runtime ownership is exclusive, survives an expired heartbeat, and 
   assert.equal(existsSync(ownerFile), false)
 })
 
+test('a forcibly killed coordinator is compensated when the next process acquires', async (t) => {
+  const h = await harness(t)
+  let oldGeneration
+  const protocolUrl = pathToFileURL(path.join(PACKAGE_DIR, 'lib', 'protocol.js')).href
+  const lifecycleUrl = pathToFileURL(path.join(PACKAGE_DIR, 'lib', 'lifecycle.js')).href
+  const childCode = `
+    import { ProtocolCoordinator } from ${JSON.stringify(protocolUrl)};
+    import { nativeBroker } from ${JSON.stringify(lifecycleUrl)};
+    const root = ${JSON.stringify(h.stateRoot)}, packageDir = ${JSON.stringify(PACKAGE_DIR)}, registryPath = ${JSON.stringify(h.registryPath)};
+    const coordinator = new ProtocolCoordinator({
+      root, pluginDir: packageDir, testRegistryPath: registryPath, ttl: 1200, renew: 60000, poll: 60000,
+      nativeBroker: async ({ action, args }) => nativeBroker({
+        packageDir, stateRoot: root, registryPath, action,
+        generation: args[args.indexOf('-Generation') + 1] || '',
+        ownerPid: action === 'register' ? Number(args[args.indexOf('-OwnerPid') + 1]) : 0,
+        leaseMs: action === 'register' ? Number(args[args.indexOf('-LeaseMs') + 1]) : 0,
+      }),
+    });
+    const result = await coordinator.acquire();
+    console.log(JSON.stringify({ ok: result.ok, state: result.state, generation: coordinator.generation }));
+    setInterval(() => {}, 1000);
+  `
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', childCode], {
+    windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  t.after(() => { try { child.kill('SIGKILL') } catch { /* already dead */ } })
+  let stderr = ''
+  const ready = await new Promise((resolve, reject) => {
+    let stdout = ''
+    const timer = setTimeout(() => reject(new Error(`coordinator child did not acquire: ${stderr}`)), 20_000)
+    child.stderr.setEncoding('utf8')
+    child.stdout.setEncoding('utf8')
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+      const end = stdout.indexOf('\n')
+      if (end === -1) return
+      clearTimeout(timer)
+      try { resolve(JSON.parse(stdout.slice(0, end))) } catch (error) { reject(error) }
+    })
+    child.once('error', (error) => { clearTimeout(timer); reject(error) })
+    child.once('exit', (code, signal) => {
+      if (!stdout.includes('\n')) { clearTimeout(timer); reject(new Error(`coordinator child exited ${code}/${signal}: ${stderr}`)) }
+    })
+  })
+  assert.equal(ready.ok, true)
+  assert.equal(ready.state, 'active')
+  oldGeneration = ready.generation
+  assert.match(oldGeneration, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u)
+  const ownerFile = path.join(h.stateRoot, 'owner.json')
+  const generations = path.join(h.stateRoot, 'generations')
+  assert.equal(JSON.parse(readFileSync(ownerFile, 'utf8')).generation, oldGeneration)
+  assert.equal(existsSync(path.join(generations, `${oldGeneration}.json`)), true)
+
+  // SIGKILL bypasses every JavaScript finally/effect hook. Seed the kind of
+  // private inbox and atomic-writer debris a power loss can leave behind too.
+  const exited = new Promise((resolve) => child.once('exit', resolve))
+  child.kill('SIGKILL')
+  await exited
+  const oldInbox = path.join(h.stateRoot, 'inbox', oldGeneration)
+  writeFileSync(path.join(oldInbox, 'unread.json'), '{"private":"stale"}')
+  const tempFiles = [
+    path.join(h.stateRoot, `.owner.${'a'.repeat(32)}.tmp`),
+    path.join(generations, `${oldGeneration}.json.${'b'.repeat(36)}.tmp`),
+    path.join(generations, 'orphan.json'),
+  ]
+  for (const file of tempFiles) writeFileSync(file, 'stale')
+  await new Promise((resolve) => setTimeout(resolve, 1450))
+
+  const native = async ({ action, args }) => nativeBroker({
+      packageDir: PACKAGE_DIR, stateRoot: h.stateRoot, registryPath: h.registryPath, action,
+      generation: args[args.indexOf('-Generation') + 1] || '',
+      ownerPid: action === 'register' ? Number(args[args.indexOf('-OwnerPid') + 1]) : 0,
+      leaseMs: action === 'register' ? Number(args[args.indexOf('-LeaseMs') + 1]) : 0,
+  })
+  const next = new ProtocolCoordinator({
+    root: h.stateRoot, pluginDir: PACKAGE_DIR, testRegistryPath: h.registryPath,
+    ttl: 5000, renew: 60000, poll: 60000, nativeBroker: native,
+  })
+  try {
+    const recovered = await next.acquire()
+    assert.equal(recovered.ok, true)
+    assert.equal(recovered.state, 'active')
+    assert.notEqual(next.generation, oldGeneration)
+    assert.equal(JSON.parse(readFileSync(ownerFile, 'utf8')).generation, next.generation)
+    assert.equal(existsSync(path.join(generations, `${oldGeneration}.json`)), false)
+    assert.equal(existsSync(path.join(generations, `${next.generation}.json`)), true)
+    assert.equal(existsSync(oldInbox), false)
+    for (const file of tempFiles) assert.equal(existsSync(file), false)
+    const view = await h.controller.native({ action: 'snapshot' })
+    assert.equal(view.state, 'owned')
+    assert.equal(view.command.toLowerCase(), desiredProtocolCommand(h.stateRoot).toLowerCase())
+    assert.equal(existsSync(path.join(h.stateRoot, 'protocol-entry.ps1')), true)
+    assert.equal(existsSync(path.join(h.stateRoot, 'protocol-launcher.vbs')), true)
+  } finally {
+    await next.release()
+  }
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'absent')
+})
+
+test('power-loss cleanup reclaims only expired owned runtimes and handles a partial uninstall', async (t) => {
+  const h = await harness(t)
+  const first = OLD_GENERATION
+  const second = '77777777-7777-4777-8777-777777777777'
+  const generations = path.join(h.stateRoot, 'generations')
+  const ownerFile = path.join(h.stateRoot, 'owner.json')
+  const registered = await h.controller.native({ action: 'register', generation: first, ownerPid: process.pid, leaseMs: 1000 })
+  assert.equal(registered.state, 'owned')
+  const oldInbox = path.join(h.stateRoot, 'inbox', first)
+  mkdirSync(oldInbox, { recursive: true })
+  writeFileSync(path.join(oldInbox, 'left.json'), 'stale')
+  const tempFiles = [
+    path.join(h.stateRoot, `.launcher.${'c'.repeat(32)}.bak`),
+    path.join(generations, `${first}.json.${'d'.repeat(36)}.tmp`),
+    path.join(generations, 'not-a-uuid.json'),
+  ]
+  for (const file of tempFiles) writeFileSync(file, 'stale')
+
+  // While the original lease is live, an independent contender must do no
+  // cleanup at all, including leaving its private inbox and debris intact.
+  const busy = await h.controller.native({ action: 'cleanup', generation: second })
+  assert.equal(busy.ok, false)
+  assert.equal(busy.state, 'busy')
+  assert.equal(busy.reason, 'active-owner')
+  assert.equal(existsSync(path.join(oldInbox, 'left.json')), true)
+  assert.equal(existsSync(path.join(generations, `${first}.json`)), true)
+  for (const file of tempFiles) assert.equal(existsSync(file), true)
+
+  await new Promise((resolve) => setTimeout(resolve, 1150))
+  const recovered = await h.controller.native({ action: 'cleanup', generation: second })
+  assert.equal(recovered.ok, true)
+  assert.equal(recovered.state, 'absent')
+  assert.equal(recovered.removed, true)
+  assert.equal(recovered.cleaned.includes(first), true)
+  assert.equal(existsSync(ownerFile), false)
+  assert.equal(existsSync(oldInbox), false)
+  assert.equal(existsSync(path.join(generations, `${first}.json`)), false)
+  assert.equal(existsSync(path.join(h.stateRoot, 'protocol-entry.ps1')), false)
+  assert.equal(existsSync(path.join(h.stateRoot, 'protocol-launcher.vbs')), false)
+  for (const file of tempFiles) assert.equal(existsSync(file), false)
+  assert.equal((await h.controller.native({ action: 'snapshot' })).state, 'absent')
+
+  // Simulate a crash after the registry was removed but before the exact
+  // deployed handler files were deleted. Absent registration must not make
+  // those files immortal, and foreign bytes under the same names stay intact.
+  const entry = path.join(h.stateRoot, 'protocol-entry.ps1')
+  const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
+  cpSync(path.join(PACKAGE_DIR, 'assets', 'protocol-entry.ps1'), entry)
+  cpSync(path.join(PACKAGE_DIR, 'assets', 'protocol-launcher.vbs'), launcher)
+  const cleaned = await h.controller.native({ action: 'cleanup', generation: second })
+  assert.equal(cleaned.ok, true)
+  assert.equal(cleaned.removed, false)
+  assert.equal(existsSync(entry), false)
+  assert.equal(existsSync(launcher), false)
+
+  const foreignEntry = Buffer.from('foreign test entry\r\n')
+  const modifiedLauncher = Buffer.from('foreign test launcher\r\n')
+  writeFileSync(entry, foreignEntry)
+  writeFileSync(launcher, modifiedLauncher)
+  const preserved = await h.controller.native({ action: 'cleanup', generation: second })
+  assert.equal(preserved.ok, true)
+  assert.equal(preserved.removed, false)
+  assert.deepEqual(readFileSync(entry), foreignEntry)
+  assert.deepEqual(readFileSync(launcher), modifiedLauncher)
+})
+
 test('fresh install registers only after the package operation', async (t) => {
   const h = await harness(t)
-  const result = await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  const result = await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   assert.equal(result.ok, true)
   assert.equal(result.registration, 'owned')
   assert.equal(result.corrected, false)
@@ -378,7 +546,7 @@ test('runtime unregister removes registration but preserves modified or foreign 
 
 test('official 4.0.0 console registration is upgraded to the GUI launcher', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   const previous = previousProtocolCommand(h.stateRoot)
   const metadata = JSON.stringify({ schema: 'dsh-desktop-notify.protocol.v1', generation: OLD_GENERATION, command: previous })
   const script = [
@@ -392,7 +560,7 @@ test('official 4.0.0 console registration is upgraded to the GUI launcher', asyn
   const before = await h.controller.native({ action: 'snapshot' })
   assert.equal(before.state, 'owned')
   assert.equal(classifySnapshot(before, { stateRoot: h.stateRoot }).outdated, true)
-  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   assert.equal(result.corrected, true)
   assert.equal(result.skipped, false)
   const after = await h.controller.native({ action: 'snapshot' })
@@ -401,7 +569,7 @@ test('official 4.0.0 console registration is upgraded to the GUI launcher', asyn
 
 test('modified launcher is refused by repair and cleanup without deletion', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
   const modified = Buffer.concat([readFileSync(launcher), Buffer.from("\r\n' modified by another owner\r\n")])
   writeFileSync(launcher, modified)
@@ -423,7 +591,7 @@ test('modified launcher is refused by repair and cleanup without deletion', asyn
 
 test('published legacy GUI launcher is upgraded exactly once and remains removable', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
   const installed = readFileSync(launcher)
   const legacy = officialLegacyLauncher()
@@ -448,7 +616,7 @@ test('published legacy GUI launcher is upgraded exactly once and remains removab
 
 test('near-miss legacy launcher and failed upgrade rollback preserve exact bytes', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   const launcher = path.join(h.stateRoot, 'protocol-launcher.vbs')
   const entry = path.join(h.stateRoot, 'protocol-entry.ps1')
   const legacy = officialLegacyLauncher()
@@ -484,7 +652,7 @@ test('legacy install retires the exact old registration before replacement', asy
   const before = await h.controller.native({ action: 'snapshot' })
   assert.equal(before.state, 'legacy')
   assert.equal(classifySnapshot(before, { stateRoot: h.stateRoot, installedDir: h.installedDir }).kind, 'legacy')
-  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   assert.equal(result.corrected, true)
   assert.equal(result.registration, 'owned')
   const after = await h.controller.native({ action: 'snapshot' })
@@ -511,9 +679,9 @@ test('foreign registrations and legacy commands from other installations are unt
 
 test('update with the same modern registration skips correction and hands off ownership', async (t) => {
   const h = await harness(t)
-  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  await h.controller.install('install', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   h.calls.length = 0
-  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  const result = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   assert.equal(result.skipped, true)
   assert.equal(result.corrected, false)
   assert.equal(h.calls.some((call) => call.action === 'remove-snapshot'), false)
@@ -560,7 +728,7 @@ test('three removed-but-unverified uninstalls stop and leave the original workin
   h.behavior.failAllRemove = true
   await assert.rejects(h.controller.uninstall({ profile: 'desktop' }), (error) => error.code === 'uninstall-exhausted' && error.detail.attempts === 3 && error.detail.restored === true)
   assert.equal((await h.controller.native({ action: 'snapshot' })).hash, before.hash)
-  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '4.1.0-rc.1')
+  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, PACKAGE_VERSION)
   assert.equal(h.dshCalls.filter((call) => call[3] === 'remove').length, 3)
   assert.equal(h.dshCalls.filter((call) => call[3] === 'add').length, 3)
 })
@@ -615,7 +783,7 @@ test('recover restores the previous package and legacy registration after an int
   h.behavior.onDsh = async (args) => {
     if (args[3] === 'add' && interrupted === undefined) interrupted = readFileSync(path.join(h.storeRoot, 'journal.json'))
   }
-  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   assert.equal(updated.corrected, true)
   assert.equal(JSON.parse(interrupted).phase, 'installing')
   // Recreate the crash window: new package and owned handler exist, old
@@ -638,7 +806,7 @@ test('recover restores previous contents after an interrupted same-version updat
   h.behavior.onDsh = async (args) => {
     if (args[3] === 'add' && interrupted === undefined) interrupted = readFileSync(path.join(h.storeRoot, 'journal.json'))
   }
-  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: '4.1.0-rc.1' })
+  const updated = await h.controller.install('update', { profile: 'desktop', spec: PACKAGE_DIR, expectedVersion: PACKAGE_VERSION })
   assert.equal(updated.skipped, true)
   assert.notDeepEqual(readFileSync(installedAsset), previousBytes)
   // The manifest version did not change, but the package contents did.
@@ -666,5 +834,5 @@ test('recover restores package and registration after an interrupted uninstall',
   assert.equal(recovered.phase, 'failed-restored')
   assert.equal(recovered.recovery, 'restored-pre-uninstall')
   assert.equal((await h.controller.native({ action: 'snapshot' })).hash, previous.hash)
-  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, '4.1.0-rc.1')
+  assert.equal(JSON.parse(readFileSync(path.join(h.installedDir, 'package.json'), 'utf8')).version, PACKAGE_VERSION)
 })

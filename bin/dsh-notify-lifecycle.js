@@ -2,7 +2,7 @@
 import { LifecycleController, LifecycleError, classifySnapshot, readInstalledPackage, defaultProfileRoot as profileRootFor } from '../lib/lifecycle.js'
 import { MacLifecycleController } from '../lib/macos-lifecycle.js'
 
-const VERSION = '4.1.0-rc.1'
+const VERSION = '4.1.0-rc.2'
 const USAGE = `dsh-notify-lifecycle ${VERSION}
 
 Manage desktop notification registration outside the DSH plugin package.

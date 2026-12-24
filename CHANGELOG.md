@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.0-rc.2] - 2026-12-24
+
+Preview release candidate. Not published yet to GitHub Releases or npm. It supersedes the unpublished `4.1.0-rc.1` candidate.
+
+### Added
+
+- Add startup compensation for Windows protocol state left by a force-killed process or power loss. On the next acquire after the previous lease expires, the native broker clears stale generation heartbeats, orphaned inboxes and its own interrupted temporary files before ownership is registered. This is recovery on a later startup, enable or repair, not an asynchronous action at the instant a process dies.
+
+### Behavior and compatibility
+
+- Compensation preserves the existing ownership boundary: a live owner remains a conflict, and foreign, modified or reparse-point handlers are never overwritten or removed. Only files with the exact current or known released bytes are reclaimable; a partial uninstall with no remaining ownership record still removes those verified owned bytes.
+- Normal disable, explicit repair after a failed registration, transactional rollback and uninstall keep their existing behavior. Package and lifecycle CLI version are `4.1.0-rc.2`; formal releases and npm publication remain separate from preview candidates.
+- macOS behavior is unchanged. Its lifecycle is covered only by simulated contract tests on the Windows development host and has not been tested on real Mac hardware.
+
+### Verification
+
+- All 130 automated tests pass after the final changes, including native Windows tests that force-kill a child coordinator and verify cleanup by the next process, clean an expired simulated power-loss generation, preserve live owners and foreign or modified files, and cover normal unregister, failed repair recovery and transactional rollback. macOS coverage remains automated simulation only.
+
 ## [4.1.0-rc.1] - 2026-12-23
 
 Preview release candidate. Not published yet to GitHub Releases or npm.

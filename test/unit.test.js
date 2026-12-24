@@ -350,7 +350,7 @@ test('protocol coordinator registers with runtime owner and fences a transferred
   })
   const result = await coordinator.acquire()
   assert.equal(result.ok, true)
-  assert.deepEqual(calls, ['register'])
+  assert.deepEqual(calls, ['cleanup', 'register'])
   assert.equal(existsSync(coordinator.heartbeat), true)
   assert.equal(existsSync(coordinator.ownerFile), true)
 
@@ -379,7 +379,7 @@ test('protocol coordinator registers with runtime owner and fences a transferred
   assert.equal(released.ok, true)
   assert.equal(released.removed, false)
   assert.equal(existsSync(coordinator.heartbeat), false)
-  assert.deepEqual(calls, ['register'])
+  assert.deepEqual(calls, ['cleanup', 'register'])
 })
 
 test('protocol coordinator unregisters on lifecycle teardown and ignores replayed intents', async (t) => {
@@ -408,11 +408,11 @@ test('protocol coordinator unregisters on lifecycle teardown and ignores replaye
   const released = await coordinator.release()
   assert.equal(released.ok, true)
   assert.equal(released.removed, true)
-  assert.deepEqual(calls.map(([action]) => action), ['register', 'unregister'])
+  assert.deepEqual(calls.map(([action]) => action), ['cleanup', 'register', 'unregister'])
   assert.equal(existsSync(coordinator.heartbeat), false)
   assert.equal(existsSync(intentFile), false)
   await coordinator.release()
-  assert.deepEqual(calls.map(([action]) => action), ['register', 'unregister'])
+  assert.deepEqual(calls.map(([action]) => action), ['cleanup', 'register', 'unregister'])
 })
 
 test('mapOutcome resolves Windows button labels', () => {
@@ -513,7 +513,7 @@ test('protocol coordinator renews its expired heartbeat when no native ownership
   assert.equal(coordinator.status().state, 'active')
   assert.equal(lost.length, 0)
   assert.equal(validHeartbeat(JSON.parse(readFileSync(coordinator.heartbeat, 'utf8')), coordinator.generation, Date.now()), true)
-  assert.deepEqual(calls, ['register'])
+  assert.deepEqual(calls, ['cleanup', 'register'])
   await coordinator.release()
 })
 
@@ -1126,7 +1126,7 @@ test('protocol coordinator can repair a failed initial registration', async (t) 
   const repaired = await coordinator.repair()
   assert.equal(repaired.ok, true)
   assert.equal(repaired.state, 'active')
-  assert.deepEqual(calls, ['register', 'register'])
+  assert.deepEqual(calls, ['cleanup', 'register', 'cleanup', 'register'])
   assert.equal((await coordinator.release()).removed, true)
 })
 
@@ -1176,4 +1176,53 @@ test('protocol coordinator reports a failed active repair and fences its registr
   assert.equal(repaired.state, 'failed')
   assert.equal(lost.length, 1)
   assert.equal((await coordinator.release()).removed, true)
+})
+
+test('protocol coordinator does not advertise a lease when native recovery fails', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  let registerCalls = 0
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), renew: 60_000, poll: 60_000, ttl: 5000,
+    nativeBroker: async ({ action }) => {
+      if (action === 'cleanup') return { ok: false, state: 'failed', reason: 'recovery-denied' }
+      if (action === 'register') registerCalls++
+      return { ok: true, state: 'owned' }
+    },
+  })
+  const status = await coordinator.acquire()
+  assert.equal(status.ok, false)
+  assert.equal(status.state, 'failed')
+  assert.match(status.error, /protocol recovery failed: recovery-denied/u)
+  assert.equal(registerCalls, 0)
+  assert.equal(existsSync(coordinator.heartbeat), false)
+  await coordinator.release()
+})
+
+test('protocol coordinator treats a busy recovery as ownership arbitration and can repair later', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-protocol-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  let recovery = { ok: false, state: 'busy', reason: 'active-owner' }
+  let registerCalls = 0
+  const coordinator = new ProtocolCoordinator({
+    root, pluginDir: path.resolve('.'), renew: 60_000, poll: 60_000, ttl: 5000,
+    nativeBroker: async ({ action, args }) => {
+      if (action === 'cleanup') return recovery
+      if (action === 'register') {
+        registerCalls++
+        if (recovery.state === 'busy') return { ok: false, state: 'conflict', reason: 'conflict' }
+        confirmFakeOwner(root, args)
+      }
+      return { ok: true, state: 'owned' }
+    },
+  })
+  assert.equal((await coordinator.acquire()).state, 'conflict')
+  assert.equal(registerCalls, 1)
+  assert.equal(existsSync(coordinator.heartbeat), false)
+  recovery = { ok: true, state: 'absent' }
+  const repaired = await coordinator.repair()
+  assert.equal(repaired.ok, true)
+  assert.equal(repaired.state, 'active')
+  assert.equal(registerCalls, 2)
+  await coordinator.release()
 })

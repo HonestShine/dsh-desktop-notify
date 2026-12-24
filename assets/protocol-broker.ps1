@@ -417,6 +417,81 @@ function Active-Heartbeat([string]$Only = '') {
   return $false
 }
 
+function Remove-StaleRuntimeArtifacts([string]$KeepGeneration) {
+  $removed = @()
+  $generations = Join-Path $StateRoot 'generations'
+  $inboxRoot = Join-Path $StateRoot 'inbox'
+  $ownerGeneration = ''
+  $ownerPath = Join-Path $StateRoot 'owner.json'
+  if ([IO.File]::Exists($ownerPath)) {
+    $ownerItem = Get-Item -LiteralPath $ownerPath -Force
+    if (-not $ownerItem.PSIsContainer -and $ownerItem.Length -le 1024 -and ($ownerItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+      try {
+        $ownerRecord = [IO.File]::ReadAllText($ownerPath) | ConvertFrom-Json
+        $recordSchema = [string]$ownerRecord.schema
+        $recordGeneration = [string]$ownerRecord.generation
+        if ($null -ne $ownerRecord -and $recordSchema -ceq $ownerSchema -and
+            $recordGeneration -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$') {
+          $ownerGeneration = $recordGeneration.ToLowerInvariant()
+        }
+      } catch { }
+    }
+  }
+  $expired = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  foreach ($file in @(Get-ChildItem -LiteralPath $generations -File -Force -ErrorAction SilentlyContinue)) {
+    if ($file.Name -notmatch '\.json$' -or $file.Name -ieq ($KeepGeneration + '.json')) { continue }
+    if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+    $isNamedGeneration = $file.Name -match '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$'
+    try {
+      [IO.File]::Delete($file.FullName)
+      if ($isNamedGeneration) { [void]$expired.Add($file.BaseName) }
+      $removed += $file.BaseName
+    } catch { }
+  }
+  # An interrupted unregister can remove the runtime ticket before deleting
+  # the generation directory. The validated former owner names that stale tree.
+  if ($ownerGeneration.Length -gt 0 -and -not $expired.Contains($ownerGeneration) -and
+      -not [IO.File]::Exists((Join-Path $generations ($ownerGeneration + '.json')))) {
+    [void]$expired.Add($ownerGeneration)
+  }
+  if ([IO.Directory]::Exists($inboxRoot)) {
+    $inboxItem = Get-Item -LiteralPath $inboxRoot -Force
+    if (($inboxItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+      $old = [DateTime]::UtcNow.AddMinutes(-5)
+      foreach ($directory in @(Get-ChildItem -LiteralPath $inboxRoot -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($directory.Name -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') { continue }
+        if ($directory.Name -ieq $KeepGeneration) { continue }
+        if (($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+        # Active-Heartbeat already rejected every live generation. A directory
+        # without its heartbeat is therefore orphaned (for example a new JS
+        # coordinator pruned the expired file just before this transaction).
+        $beat = Join-Path $generations ($directory.Name + '.json')
+        $stale = $expired.Contains($directory.Name) -or -not [IO.File]::Exists($beat)
+        if (-not $stale -and $directory.LastWriteTimeUtc -lt $old) { $stale = $true }
+        if (-not $stale) { continue }
+        try {
+          [IO.Directory]::Delete($directory.FullName, $true)
+          $removed += ('inbox/' + $directory.Name)
+        } catch { }
+      }
+    }
+  }
+  # Atomic writers can leave only bounded private temp/backup names after a
+  # sudden power loss. Never follow links or remove arbitrary files.
+  foreach ($directory in @($StateRoot, $generations)) {
+    foreach ($file in @(Get-ChildItem -LiteralPath $directory -File -Force -ErrorAction SilentlyContinue)) {
+      if ($file.Name -notmatch '^\.(owner|heartbeat|entry|launcher)\.[0-9a-fA-F]{32}\.(tmp|bak)$' -and
+          $file.Name -notmatch '^[0-9a-fA-F-]{36}\.json\.[0-9a-fA-F-]{36}\.tmp$') { continue }
+      if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+      try {
+        [IO.File]::Delete($file.FullName)
+        $removed += ('temp/' + $file.Name)
+      } catch { }
+    }
+  }
+  return $removed
+}
+
 try {
   if ($RegistryPath -notmatch '^Software\\[A-Za-z0-9_.-]+(?:\\[A-Za-z0-9_.-]+)*$') { throw 'invalid registry path' }
   if (-not [IO.Path]::IsPathRooted($StateRoot) -or -not [IO.Path]::IsPathRooted($EntrySource)) { throw 'paths must be absolute' }
@@ -507,31 +582,47 @@ try {
     exit 0
   }
   if ($Action -eq 'cleanup') {
-    if ($view.state -eq 'absent') { $result.ok = $true; $result.state = 'absent'; $result.reason = 'not-registered'; Emit-Result; exit 0 }
-    if ($view.state -ne 'owned') { $result.state = 'conflict'; $result.reason = 'foreign-or-modified'; Emit-Result; exit 0 }
+    if ($view.state -notin @('absent', 'owned')) { $result.state = 'conflict'; $result.reason = 'foreign-or-modified'; Emit-Result; exit 0 }
     if (Active-Heartbeat) { $result.state = 'busy'; $result.reason = 'active-owner'; Emit-Result; exit 0 }
+    if ($view.state -eq 'owned') {
+      $launcherSource = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
+      foreach ($ownedFile in @(
+        @{ Target = $entryPath; Source = $EntrySource; Legacy = $legacyEntryHashes },
+        @{ Target = $launcherPath; Source = $launcherSource; Legacy = $legacyLauncherHashes }
+      )) {
+        if ([IO.File]::Exists($ownedFile.Target)) {
+          $item = Get-Item -LiteralPath $ownedFile.Target -Force
+          if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or -not [IO.File]::Exists($ownedFile.Source)) {
+            $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
+          }
+          $actualBytes = [IO.File]::ReadAllBytes($ownedFile.Target)
+          if (-not (Test-OwnedProtocolBytes $actualBytes ([IO.File]::ReadAllBytes($ownedFile.Source)) $ownedFile.Legacy)) {
+            $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
+          }
+        }
+      }
+      Remove-Owned
+      Remove-OwnerRecord
+    }
+    # A crash can occur after the registry was removed but before the stable
+    # handler files were deleted. Exact owned bytes (or a known retired
+    # release) are safe to remove even when the registry is already absent.
+    # Modified or foreign bytes are never deleted.
     $launcherSource = Join-Path (Split-Path -Parent $EntrySource) 'protocol-launcher.vbs'
     foreach ($ownedFile in @(
       @{ Target = $entryPath; Source = $EntrySource; Legacy = $legacyEntryHashes },
       @{ Target = $launcherPath; Source = $launcherSource; Legacy = $legacyLauncherHashes }
     )) {
-      if ([IO.File]::Exists($ownedFile.Target)) {
-        $item = Get-Item -LiteralPath $ownedFile.Target -Force
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or -not [IO.File]::Exists($ownedFile.Source)) {
-          $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
-        }
-        $actualBytes = [IO.File]::ReadAllBytes($ownedFile.Target)
-        if (-not (Test-OwnedProtocolBytes $actualBytes ([IO.File]::ReadAllBytes($ownedFile.Source)) $ownedFile.Legacy)) {
-          $result.state = 'conflict'; $result.reason = 'modified-protocol-file'; Emit-Result; exit 0
-        }
-      }
+      if (-not [IO.File]::Exists($ownedFile.Target) -or -not [IO.File]::Exists($ownedFile.Source)) { continue }
+      $item = Get-Item -LiteralPath $ownedFile.Target -Force
+      if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+      if (-not (Test-OwnedProtocolBytes ([IO.File]::ReadAllBytes($ownedFile.Target)) ([IO.File]::ReadAllBytes($ownedFile.Source)) $ownedFile.Legacy)) { continue }
+      try { [IO.File]::Delete($ownedFile.Target) } catch { }
     }
-    Remove-Owned
-    Remove-OwnerRecord
-    foreach ($ownedFile in @($entryPath, $launcherPath)) {
-      if ([IO.File]::Exists($ownedFile)) { [IO.File]::Delete($ownedFile) }
-    }
-    $result.ok = $true; $result.removed = $true; $result.state = 'absent'
+    $cleaned = @(Remove-StaleRuntimeArtifacts $Generation)
+    $result.ok = $true; $result.removed = ($view.state -eq 'owned'); $result.state = 'absent'
+    if ($view.state -eq 'absent') { $result.reason = 'not-registered' }
+    if ($cleaned.Count -gt 0) { $result.cleaned = $cleaned }
     Emit-Result
     exit 0
   }
@@ -563,6 +654,7 @@ try {
       try { [IO.File]::Delete($ownedFile.Target) } catch { }
     }
     $result.ok = $true; $result.removed = $true; $result.state = 'absent'
+    try { [IO.Directory]::Delete((Join-Path $StateRoot ('inbox\' + $Generation.ToLowerInvariant())), $true) } catch { }
     Emit-Result
     exit 0
   }
