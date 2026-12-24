@@ -1,6 +1,6 @@
 {
   "name": "@honorshine/dsh-desktop-notify",
-  "version": "4.1.0-rc.2",
+  "version": "4.1.0-rc.3",
   "main": "./index.js",
   "publishConfig": {
     "access": "public"
@@ -14,7 +14,7 @@
   "author": "HonestShine",
   "packageManager": "pnpm@12.6.0",
   "engines": {
-    "dsh": ">=0.2.0-rc.2 <0.4.0-0",
+    "dsh": ">=0.2.0-rc.2 <0.5.0-0",
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "repository": {
@@ -61,8 +61,8 @@
     "node-notifier": "12.1.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.0",
-    "@deepseek-ai/schemastery": "^3.18.0"
+    "@deepseek-ai/cordis": "^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0",
+    "@deepseek-ai/schemastery": "^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

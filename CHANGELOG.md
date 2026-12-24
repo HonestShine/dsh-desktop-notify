@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.0-rc.3] - 2026-12-24
+
+Preview release candidate: adds DeepSeek Harness `0.4.0-alpha.1` compatibility on top of the preview changes in `4.1.0-rc.1`/`4.1.0-rc.2`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm. It supersedes the unpublished `4.1.0-rc.2` candidate.
+
+### Compatibility
+
+- Audited against DeepSeek Harness `0.4.0-alpha.1` (2026-12-23). The 844-commit increment keeps the plugin-facing event, approval/question request, settings and route contracts unchanged versus `0.3.0-rc.5`; no runtime code changes were required. Notable upstream changes are workflow tool removal, Agent/SubAgent lifecycle refactoring, Cordis listener-option migration to `EventOptions` objects only, and associated service keys using `:`.
+- Host requirement is widened to `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`. Peer ranges now include the prerelease versions vendored by alpha.1: `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0` and `@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0` (alpha.1 vendors cordis 4.2.2-alpha.3 and schemastery 3.20.2-alpha.3).
+- Supported platforms remain Windows and macOS only (Linux is unsupported; DSH Web is not a target). macOS behavior remains contract-tested with a simulated `launchctl` and has not been verified on real Mac hardware.
+- Package and lifecycle CLI version are `4.1.0-rc.3`; prereleases are distributed through GitHub Releases only and are never published to npm.
+
+### Verification
+
+- Syntax checks pass for `index.js`, `client.js`, all `lib/*.js` and `bin/dsh-notify-lifecycle.js`. The fast suites pass: 65 unit tests, 12 attention tests and 19 macOS contract tests (96 total). The 37 native Windows lifecycle tests require an unconfined host and were not re-run in this adaptation session.
+
 ## [4.1.0-rc.2] - 2026-12-24
 
 Preview release candidate. Not published yet to GitHub Releases or npm. It supersedes the unpublished `4.1.0-rc.1` candidate.

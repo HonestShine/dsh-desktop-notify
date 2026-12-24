@@ -7,6 +7,21 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.0-rc.3] - 2026-12-24
+
+预览候选版：在 `4.1.0-rc.1` / `4.1.0-rc.2` 的预览改动基础上增加对 DeepSeek Harness `0.4.0-alpha.1` 的兼容。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm，取代尚未发布的 `4.1.0-rc.2` 候选版本。
+
+### 兼容性
+
+- 按 DeepSeek Harness `0.4.0-alpha.1`（2026-12-23）审计。相对 `0.3.0-rc.5` 的 844 个提交未改变插件相关事件、审批/提问请求、设置与路由契约，无需运行时代码改动。上游主要变化包括移除 workflow 工具、Agent/SubAgent 生命周期重构、Cordis 监听选项迁移为仅支持 `EventOptions` 对象，以及关联服务键改用 `:`。
+- 宿主版本要求放宽为 `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`。peer 范围包含 alpha.1 随依赖提供的预发布版本：`@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0` 与 `@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`（alpha.1 携带 cordis 4.2.2-alpha.3、schemastery 3.20.2-alpha.3）。
+- 支持平台仍仅为 Windows 与 macOS（不支持 Linux；DSH Web 不是目标）。macOS 行为仍通过模拟 `launchctl` 的契约测试覆盖，尚未在真实 Mac 硬件上验证。
+- 包与生命周期 CLI 版本为 `4.1.0-rc.3`；预发布版仅通过 GitHub Releases 分发，不发布到 npm。
+
+### 验证
+
+- `index.js`、`client.js`、全部 `lib/*.js` 与 `bin/dsh-notify-lifecycle.js` 语法检查通过。快速测试通过：65 项单元测试、12 项 attention 测试与 19 项 macOS 契约测试（共 96 项）。37 项原生 Windows 生命周期测试需要非沙箱宿主环境，本次适配会话未重新运行。
+
 ## [4.1.0-rc.2] - 2026-12-24
 
 预览候选版，暂未发布到 GitHub Releases 或 npm，取代尚未发布的 `4.1.0-rc.1` 候选版本。
