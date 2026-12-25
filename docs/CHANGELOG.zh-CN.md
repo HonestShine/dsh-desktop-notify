@@ -7,6 +7,20 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.0-rc.5] - 2026-12-25
+
+预览候选版：在 `4.1.0-rc.4` 基础上修复 macOS 通知身份与清理问题。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。
+
+### 修复
+
+- 每个受管 helper 改用独有的 `com.honorshine.dsh-desktop-notify` bundle identifier，不再沿用上游的 `fr.julienxx.oss.terminal-notifier`。macOS 按 bundle identifier 缓存通知名称与图标；共享身份会导致通知已经使用新的 DeepSeek Harness 品牌，但 **系统设置 → 通知** 仍显示 `terminal-notifier` 或旧图标。从 `4.1.0-rc.4` 升级后，macOS 会把 helper 视为新的通知应用，请再次允许 **DeepSeek Harness**。
+- 在替换或删除受管 helper 前从 LaunchServices 注销其应用包，注册被接管的授权应用，并在安装、更新、修复或恢复成功后注销非活动代际的 helper。回滚会重新注册恢复的 helper。这样插件在替换或移除代际时不会留下陈旧的 helper 注册。已移除应用的通知历史及设置记录仍由 macOS 自己保存。
+
+### 验证
+
+- macOS 上适用的全部 114 项自动化测试通过：66 项单元测试、12 项 attention 测试与 36 项 macOS 契约测试。26 项 Windows 原生生命周期测试在 macOS 上跳过，本次会话未在 Windows 上重新运行。语法检查与 `git diff --check` 通过。
+- 在 macOS 26.7.5（25G450）、x64 上，将日常 DSH Desktop profile 从打包的 rc.4 产物升级到打包的 rc.5 产物。新 LaunchAgent 使用新 bundle identifier 与有效临时签名并恢复健康，真实通知投递成功，新 helper 报告 `authorization authorized`。清理并刷新 NotificationCenter、且用户允许新身份后，系统设置只显示一条带 DSH 图标的 **DeepSeek Harness**，旧的 `terminal-notifier` 与重复条目均已消失。
+
 ## [4.1.0-rc.4] - 2026-12-25
 
 预览候选版：在 `4.1.0-rc.3` 基础上首次进行 macOS 原生适配与验证。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。

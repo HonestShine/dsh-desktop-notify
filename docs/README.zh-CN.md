@@ -42,7 +42,7 @@ DeepSeek Harness 桌面端仅提供 Windows 与 macOS 安装包，本插件只�
 | 通知身份 | `DeepSeek Harness`（自动复用安装包快捷方式）+ 应用图标 | `DeepSeek Harness`（安装时品牌化的 helper）+ DSH 桌面图标 |
 | 交互提示音 | 支持（`SoundPlayer` 播放内置/自定义 .wav） | `afplay` |
 
-> 生命周期控制器会在 `~/Applications/DSH Desktop Notify.app` 安装固定的通知授权副本。它把随依赖提供的 `terminal-notifier` helper 的显示名称改写为 **DeepSeek Harness**，换入 DSH 桌面图标并进行临时签名，同时保留 terminal-notifier 的 bundle identifier。受管通知服务仍运行记录在代际目录中的 helper。macOS 通知权限与已签名 helper 绑定，因此请在 **系统设置 → 通知** 中允许 **DeepSeek Harness**；更新改变 helper 签名后可能需要再次允许。该应用包属于安装的一部分：删除或修改它可能导致通知权限无法续期或无法清理。能解析到宿主 bundle id 时，点击通知会激活 DSH；设置页会显示检测到的 id，并允许覆盖。macOS 不支持 `macos.customNotifierPath`；该值非空时通知服务会报告不可用，清空后才能恢复。
+> 生命周期控制器会在 `~/Applications/DSH Desktop Notify.app` 安装固定的通知授权副本。它把随依赖提供的 `terminal-notifier` helper 的显示名称改写为 **DeepSeek Harness**，换入 DSH 桌面图标，为 helper 分配独有的 `com.honorshine.dsh-desktop-notify` bundle identifier，并进行临时签名。受管通知服务仍运行记录在代际目录中的 helper。macOS 通知权限与已签名 helper 绑定，因此请在 **系统设置 → 通知** 中允许 **DeepSeek Harness**；更新改变 helper 签名后可能需要再次允许。该应用包属于安装的一部分：删除或修改它可能导致通知权限无法续期或无法清理。能解析到宿主 bundle id 时，点击通知会激活 DSH；设置页会显示检测到的 id，并允许覆盖。macOS 不支持 `macos.customNotifierPath`；该值非空时通知服务会报告不可用，清空后才能恢复。
 
 ## DSH 兼容性
 
@@ -142,12 +142,12 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.0-rc.4.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.0-rc.5.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
 
-控制器检测到 DSH 仍在运行会拒绝操作。Windows 上它安装包、注册自己拥有的 `dshnotify:` 协议并核对完整拓扑；macOS 上它注册每用户通知 LaunchAgent：控制器把独立 Node 运行时、消息代理和随依赖提供的 `terminal-notifier.app` 固定到自己的状态目录，再通过 `launchctl` 加载任务。无显式覆盖时，它查找 DSH Desktop 随附的 Node.js 22+ 运行时，否则依次尝试当前非 Electron 的 Node 进程、PATH 上的 `node` 与 Homebrew/系统标准位置。它同样优先使用 `DSH_BIN`，其次查找已安装 Desktop 应用随附的 DSH CLI，再回退到 PATH 上的 `dsh`。包括 `DSH_NODE_EXECUTABLE` 在内的 Electron 应用二进制会被识别并拒绝作为后台运行时；只有布局非标准且需要独立的 Node.js 22+ 可执行文件时才需设置 `DSH_NOTIFY_NODE`。每个固定的 helper 在发布前都会改写为 DeepSeek Harness 名称、换入 DSH 图标并临时签名。控制器同时在 `~/Applications/DSH Desktop Notify.app` 安装固定的通知授权副本，让 macOS 可以把 helper 显示为用户可见的通知应用。该路径下已有的应用包只有在内容与本插件某个受管代际一致时才会被替换，外来或被修改的副本绝不会被覆盖。每次安装、更新、修复和卸载都会在改变状态前保存带校验和的备份并写入预写日志。macOS 更新和修复会核对 plist 内容、文件归属与代际哈希，切换活动代际，按需重启受管任务，并要求精确匹配的新代返回经过认证的健康响应。安装和修复还会在授权副本缺失或过期时恢复并校验它，并在替换旧 helper 前备份；未知或被修改的应用包会报告为冲突。若安装或更新的后续步骤失败，回滚会恢复原来的包、注册和被替换的 helper，或删除该失败事务新建的 helper。卸载先注销并验证不存在，再调用 `dsh plugin` 移除包并确认两侧均已消失。任何一步失败都会恢复原来的包与注册；卸载最多尝试三次，每次重试前恢复先前可用的安装。外来、被修改或归属不明的注册不会被覆盖或删除。macOS 的回滚与重试会在 bootout 和删除 plist 之前重新核对归属，因此并发替换的 plist 会被保留；只有当授权应用内容与受管 helper 一致时，卸载才会删除它，随后只删除控制器代际目录中名称符合 UUID 的普通代际或暂存目录，其他条目原样保留。若进程在事务中途被终止，请关闭 DSH 后先运行 `node bin/dsh-notify-lifecycle.js recover` 再重试；若 DSH 仍在运行，恢复会拒绝继续未完成事务。普通 `dsh plugin add/remove` 不提供这套跨包事务。
+控制器检测到 DSH 仍在运行会拒绝操作。Windows 上它安装包、注册自己拥有的 `dshnotify:` 协议并核对完整拓扑；macOS 上它注册每用户通知 LaunchAgent：控制器把独立 Node 运行时、消息代理和随依赖提供的 `terminal-notifier.app` 固定到自己的状态目录，再通过 `launchctl` 加载任务。无显式覆盖时，它查找 DSH Desktop 随附的 Node.js 22+ 运行时，否则依次尝试当前非 Electron 的 Node 进程、PATH 上的 `node` 与 Homebrew/系统标准位置。它同样优先使用 `DSH_BIN`，其次查找已安装 Desktop 应用随附的 DSH CLI，再回退到 PATH 上的 `dsh`。包括 `DSH_NODE_EXECUTABLE` 在内的 Electron 应用二进制会被识别并拒绝作为后台运行时；只有布局非标准且需要独立的 Node.js 22+ 可执行文件时才需设置 `DSH_NOTIFY_NODE`。每个固定的 helper 在发布前都会改写为 DeepSeek Harness 名称、换入 DSH 图标、分配本插件独有的 `com.honorshine.dsh-desktop-notify` bundle identifier 并临时签名。控制器同时在 `~/Applications/DSH Desktop Notify.app` 安装固定的通知授权副本，让 macOS 可以把 helper 显示为用户可见的通知应用。该路径下已有的应用包只有在内容与本插件某个受管代际一致时才会被替换，外来或被修改的副本绝不会被覆盖。每次安装、更新、修复和卸载都会在改变状态前保存带校验和的备份并写入预写日志。macOS 更新和修复会核对 plist 内容、文件归属与代际哈希，切换活动代际，按需重启受管任务，并要求精确匹配的新代返回经过认证的健康响应。安装和修复还会在授权副本缺失或过期时恢复并校验它，并在替换旧 helper 前备份；未知或被修改的应用包会报告为冲突。若安装或更新的后续步骤失败，回滚会恢复原来的包、注册和被替换的 helper，或删除该失败事务新建的 helper。卸载先注销并验证不存在，再调用 `dsh plugin` 移除包并确认两侧均已消失。任何一步失败都会恢复原来的包与注册；卸载最多尝试三次，每次重试前恢复先前可用的安装。外来、被修改或归属不明的注册不会被覆盖或删除。macOS 的回滚与重试会在 bootout 和删除 plist 之前重新核对归属，因此并发替换的 plist 会被保留；替换或删除受管 helper 前，控制器先从 LaunchServices 注销该 helper；成功安装或更新后还会注销非活动代际的 helper，而卸载会先注销授权应用与所有受管代际 helper 再删除文件。只有当授权应用内容与受管 helper 一致时，卸载才会删除它，随后只删除控制器代际目录中名称符合 UUID 的普通代际或暂存目录，其他条目原样保留。若进程在事务中途被终止，请关闭 DSH 后先运行 `node bin/dsh-notify-lifecycle.js recover` 再重试；若 DSH 仍在运行，恢复会拒绝继续未完成事务。普通 `dsh plugin add/remove` 不提供这套跨包事务。
 - 上面命令里的 profile 是 `web`（`dsh web` 用的 profile）。桌面端（Electron）的 `desktop` profile 由应用自己管理；已安装的 DSH 0.3.0-rc.5 CLI 在 Desktop 初始化该 profile 后接受 `--profile desktop`。可使用桌面端内置的 `plugin_manager` 或该 CLI 安装包；运行外部生命周期控制器管理 LaunchAgent 前请关闭 DSH。
 - **通知服务生命周期**：启用时先取得带心跳的 generation 租约，再向 `%LOCALAPPDATA%\dsh-desktop-notify\protocol\v1` 部署带所有权标记的稳定 PowerShell 入口及 GUI 子系统启动垫片，成功后才注册 `HKCU\Software\Classes\dshnotify`。注册的命令通过 `wscript.exe` 启动垫片，不创建控制台窗口；垫片只接受规范协议参数，并以固定的隐藏窗口参数运行稳定入口。原生事务锁串行化注册，拒绝覆盖其他存活所有者或外来/被修改的注册键或启动文件。官方 4.0.0 的控制台注册仅用于经核对的升级迁移。禁用或卸载先撤下自己的租约，再仅删除与当前 generation 及完整拥有拓扑精确匹配的注册；修改过或属于新实例的注册绝不误删。注销成功后还会清理本次部署的稳定入口与启动器文件，仅接受精确字节或换行归一后相同的文本，保留被修改、外来或重解析点文件。清理操作只删除与官方包字节完全一致的协议文件。进程被强杀或机器断电留下的状态不会在发生瞬间被清理：旧租约过期后，下一次获取所有权（启动、启用或修复）会由原生补偿清除陈旧 generation 心跳、孤立 inbox 及自身中断留下的临时文件；存活所有者仍构成冲突，外来、被修改或重解析点文件仍阻止接管。
 - Windows 与 macOS 卸载都请用上面的 `dsh-notify-lifecycle uninstall`，不要只执行 `dsh plugin --profile web remove`：这会绕过外部控制器，在 Windows 留下协议注册，或在 macOS 留下 LaunchAgent。
@@ -235,10 +235,10 @@ node bin/dsh-notify-lifecycle.js status --profile web
 
 ### macOS
 
-- 安装或修复后，请在 **系统设置 → 通知 → DeepSeek Harness** 中允许通知。macOS 26 可能不会自动弹出权限提示；从 `~/Applications` 打开一次授权应用可让该条目出现在通知设置中。由于更新会改变 helper 的临时签名，请在更新后重新检查该权限。
-- 通知身份是带 DSH 桌面图标的 DeepSeek Harness（见上）。底层 helper 保留 terminal-notifier 的 bundle identifier，以便沿用授权应用。
+- 安装或修复后，请在 **系统设置 → 通知 → DeepSeek Harness** 中允许通知。macOS 26 可能不会自动弹出权限提示；从 `~/Applications` 打开一次授权应用可让该条目出现在通知设置中。由于更新会改变 helper 的临时签名，请在更新后重新检查该权限。从 `4.1.0-rc.4` 升级时启用了新的 bundle identifier（`com.honorshine.dsh-desktop-notify`），macOS 会把它视为新的通知应用，需要再次允许 **DeepSeek Harness**。
+- 通知身份是带 DSH 桌面图标和本插件独有 `com.honorshine.dsh-desktop-notify` bundle identifier 的 DeepSeek Harness（见上），不再沿用上游 terminal-notifier 的通知身份。
 - 审批通知附带**拒绝**与**允许一次**按钮。terminal-notifier 会通过 stdout 输出被点击按钮的原始标签，受管代理将其映射回对应的动作 id；关闭通知或超时不会返回决定，DSH 继续使用原生审批面板。动作标签最多 24 个字符，最多接受 3 个按钮。
-- 安装、更新与修复会在 `~/Applications/DSH Desktop Notify.app` 维护固定的通知授权应用，而 LaunchAgent 执行的是 `~/Library/Application Support/dsh-desktop-notify/lifecycle/v2` 下按代际固定的副本。授权路径上外来或被修改的应用会被拒绝，而不是被覆盖。卸载只删除内容与受管 helper 一致的应用。
+- 安装、更新与修复会在 `~/Applications/DSH Desktop Notify.app` 维护固定的通知授权应用，而 LaunchAgent 执行的是 `~/Library/Application Support/dsh-desktop-notify/lifecycle/v2` 下按代际固定的副本。授权路径上外来或被修改的应用会被拒绝，而不是被覆盖。卸载只删除内容与受管 helper 一致的应用。受管 helper 在替换或删除前会从 LaunchServices 注销；成功更新还会注销非活动代际的 helper，卸载会注销所有受管 helper 路径。被移除通知应用的系统通知历史及设置记录仍由 macOS 自己保存。
 - 点击激活使用从宿主 `.app` 的 `Contents/Info.plist` 读取的 bundle id；仅当自动检测不正确时才需要设置 `macos.activateBundleId`。
 - 通知通过标签为 `com.honorshine.dsh-desktop-notify.notification-service` 的每用户 LaunchAgent 投递。只能通过 `dsh-notify-lifecycle` 注册、修复、查询状态或注销；直接移除插件包会留下失效任务。
 - 服务把固定版本的运行时、helper 与仅当前用户可读的凭据保存在 `~/Library/Application Support/dsh-desktop-notify/lifecycle/v2`；它不从可替换的插件包加载可执行文件。服务缺失、不健康、未注册或活动代不匹配时通知会明确失败，不静默启动临时 terminal-notifier 进程。
@@ -280,7 +280,7 @@ node scripts/make-chime.mjs        # 重新生成 assets/notify.wav 与 assets/a
 
 ## 已知限制
 
-- macOS 投递仍使用随依赖提供的 terminal-notifier 3 二进制。安装与修复会把复制后的应用包改写为 DeepSeek Harness 并换入 DSH 桌面图标，再进行临时签名；该副本保留 terminal-notifier 的 bundle identifier。通知权限与已签名 helper 绑定，因此 macOS 可能要求先在系统设置中允许 **DeepSeek Harness**，更新后也可能需要再次允许。安装与修复会维护用于通知授权的 `~/Applications/DSH Desktop Notify.app`；若该 helper 被删除或修改后通知失效，请修复或重新安装集成。
+- macOS 投递仍使用随依赖提供的 terminal-notifier 3 二进制。安装与修复会把复制后的应用包改写为 DeepSeek Harness、换入 DSH 桌面图标、分配本插件独有的 `com.honorshine.dsh-desktop-notify` bundle identifier 并进行临时签名。通知权限与已签名 helper 绑定，因此 macOS 可能要求先在系统设置中允许 **DeepSeek Harness**，更新后也可能需要再次允许。安装与修复会维护用于通知授权的 `~/Applications/DSH Desktop Notify.app`；若该 helper 被删除或修改后通知失效，请修复或重新安装集成。移除集成不会清除 macOS 自己保存的通知历史。
 - Windows 使用 WinRT + 自定义协议；首次注册会写 `HKCU\Software\Classes\dshnotify`，注册命令使用系统 GUI 程序 `wscript.exe` 启动垫片。若安全软件拦截 `wscript.exe` 或其隐藏的系统 PowerShell 子进程，按钮回传不可用。遇到外来或被修改的注册或启动文件会报告冲突，不覆盖也不删除。
 - Windows 自定义音频只支持 WAV；系统声音名必须以 `Notification.` 开头。
 - 动作标签会被清洗（去除 `,`/`;`、开头 `-`，上限 24 字符）；动作 id 只保留字母、数字、`_`、`-`；最多 3 个按钮。

@@ -13,8 +13,8 @@ import {
   PROTOCOL_VERSION, createNotificationAgent, defaultDelivery, interactiveOutcome, isDirectEntry, notificationArgs,
 } from '../assets/macos-notification-agent.mjs'
 import {
-  MacLifecycleController, brandNotificationApp, desktopResourcesRoots, locateTerminalNotifierApp,
-  nodeRuntimeCandidates, resolveNodeRuntime,
+  MacLifecycleController, NOTIFICATION_BUNDLE_ID, NOTIFICATION_ICON_FILE, brandNotificationApp,
+  desktopResourcesRoots, locateTerminalNotifierApp, nodeRuntimeCandidates, resolveNodeRuntime,
 } from '../lib/macos-lifecycle.js'
 import { MacServiceClient, ManagedMacNotifier, SERVICE_LABEL, launchAgentPlistPath, macStateRoot } from '../lib/macos-service.js'
 import { digestDirectory, digestPayloadFiles, sha256 } from '../lib/lifecycle-core.js'
@@ -224,14 +224,19 @@ async function harness(t, options = {}) {
     return { generation, manifest }
   }
   const healthOptions = options.useDefaultHealth ? {} : { healthAttempts: 1, healthDelayMs: 0 }
+  const launchServicesCalls = []
+  const launchServices = async (args) => {
+    launchServicesCalls.push(args)
+    return { ok: true, code: 0, stdout: '', stderr: '' }
+  }
   const controller = new MacLifecycleController({
     env, stateRoot, plistPath: launchAgentPlistPath(env), runner: launchd.run, dsh, preparePayload,
     isHostRunning: async () => false, ...healthOptions, retryDelayMs: 0,
-    pingTimeoutMs: 300, legacyAdapters: options.legacyAdapters ?? [],
+    pingTimeoutMs: 300, legacyAdapters: options.legacyAdapters ?? [], launchServices,
   })
   launchd.controller = controller
   t.after(async () => { await launchd.stop() })
-  return { root, env, stateRoot, controller, launchd, dsh, events, preparePayload }
+  return { root, env, stateRoot, controller, launchd, dsh, events, preparePayload, launchServices, launchServicesCalls }
 }
 
 test('macOS lifecycle uses the installed DSH CLI even when dsh is not on PATH', async (t) => {
@@ -254,7 +259,7 @@ test('macOS lifecycle uses the installed DSH CLI even when dsh is not on PATH', 
     env, stateRoot: h.stateRoot, plistPath: launchAgentPlistPath(env), runner: h.launchd.run,
     commandRunner: async (command, args, timeout) => { calls.push([command, args, timeout]); return await h.dsh(args) },
     preparePayload: h.preparePayload, isHostRunning: async () => false, healthAttempts: 1, healthDelayMs: 0,
-    retryDelayMs: 0, pingTimeoutMs: 300,
+    retryDelayMs: 0, pingTimeoutMs: 300, launchServices: h.launchServices,
   })
   h.launchd.controller = controller
   const result = await controller.install('install', { profile: 'desktop', spec: source, expectedVersion: '4.1.0-rc.4' })
@@ -850,7 +855,7 @@ test('macOS lifecycle installs, restores and removes the user-visible consent he
   assert.equal(existsSync(helper), false)
 })
 
-test('macOS helper branding writes the DSH name and icon before re-signing', async (t) => {
+test('macOS helper branding writes a DSH identity and icon before re-signing', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-notifier-brand-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const app = path.join(root, 'helper.app')
@@ -866,12 +871,48 @@ test('macOS helper branding writes the DSH name and icon before re-signing', asy
   const plist = readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8')
   assert.match(plist, /<key>CFBundleName<\/key><string>DeepSeek Harness<\/string>/u)
   assert.match(plist, /<key>CFBundleDisplayName<\/key>\s*<string>DeepSeek Harness<\/string>/u)
-  assert.match(plist, /<key>CFBundleIdentifier<\/key><string>fr\.julienxx\.oss\.terminal-notifier<\/string>/u)
-  assert.equal(readFileSync(path.join(app, 'Contents', 'Resources', 'Terminal.icns'), 'utf8'), 'dsh icon')
+  assert.match(plist, new RegExp(`<key>CFBundleIdentifier</key><string>${NOTIFICATION_BUNDLE_ID}</string>`, 'u'))
+  assert.match(plist, new RegExp(`<key>CFBundleIconFile</key><string>${NOTIFICATION_ICON_FILE}</string>`, 'u'))
+  assert.equal(readFileSync(path.join(app, 'Contents', 'Resources', `${NOTIFICATION_ICON_FILE}.icns`), 'utf8'), 'dsh icon')
+  assert.equal(existsSync(path.join(app, 'Contents', 'Resources', 'Terminal.icns')), false)
   assert.equal(existsSync(path.join(app, 'Contents', '_CodeSignature')), false)
   assert.equal(calls[0][0], '/usr/bin/codesign')
   assert.deepEqual(calls[0][1].slice(0, 4), ['--force', '--deep', '--sign', '-'])
   assert.deepEqual(calls[1][1].slice(0, 4), ['--verify', '--deep', '--strict', app])
+})
+
+test('macOS lifecycle registers the consent helper and unregisters helpers before removing them', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  const helper = path.join(h.root, 'Applications', 'DSH Desktop Notify.app')
+  const lifecycle = []
+  h.controller.launchServices = async (args) => {
+    h.launchServicesCalls.push(args)
+    lifecycle.push({ args, exists: existsSync(args[1]) })
+    return { ok: true, code: 0, stdout: '', stderr: '' }
+  }
+  const installed = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const firstGeneration = path.join(h.stateRoot, 'generations', installed.generation, 'terminal-notifier.app')
+  assert.equal(lifecycle.some(({ args, exists }) => args[0] === '-f' && args[1] === helper && exists), true)
+
+  const updated = await h.controller.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' })
+  const activeGeneration = path.join(h.stateRoot, 'generations', updated.generation, 'terminal-notifier.app')
+  assert.equal(lifecycle.some(({ args, exists }) => args[0] === '-u' && args[1] === firstGeneration && exists), true)
+  assert.equal(lifecycle.some(({ args }) => args[0] === '-u' && args[1] === activeGeneration), false)
+  const replacement = lifecycle.filter(({ args }) => args[1] === helper)
+  const unregister = replacement.findIndex(({ args }) => args[0] === '-u')
+  const reregister = replacement.findIndex(({ args }, index) => index > unregister && args[0] === '-f')
+  assert.equal(unregister >= 0, true)
+  assert.equal(reregister > unregister, true)
+  assert.equal(replacement[unregister].exists, true)
+  assert.equal(replacement[reregister].exists, true)
+
+  lifecycle.length = 0
+  const removed = await h.controller.uninstall({ profile: 'work' })
+  assert.equal(removed.helperRemoved, true)
+  for (const app of [helper, firstGeneration, path.join(h.stateRoot, 'generations', installed.generation, 'terminal-notifier.app')]) {
+    assert.equal(lifecycle.some(({ args, exists }) => args[0] === '-u' && args[1] === app && exists), true, app)
+  }
 })
 
 test('a failed update restores the previous notification helper after replacement', async (t) => {
@@ -886,8 +927,14 @@ test('a failed update restores the previous notification helper after replacemen
     if (fail && name === 'completed') { fail = false; throw new Error('injected after helper replacement') }
     return step(tx, name, data)
   }
+  h.launchServicesCalls.length = 0
   await assert.rejects(h.controller.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' }), (error) => error.code === 'update-failed')
   assert.equal(readFileSync(helper, 'utf8'), 'test helper 1.0.0')
+  const helperApp = path.join(h.root, 'Applications', 'DSH Desktop Notify.app')
+  const registrations = h.launchServicesCalls.filter(([action, app]) => app === helperApp)
+  const unregistered = registrations.findIndex(([action]) => action === '-u')
+  assert.equal(unregistered >= 0, true)
+  assert.equal(registrations.slice(unregistered + 1).some(([action]) => action === '-f'), true)
   const status = await h.controller.status()
   assert.equal(status.ok, true)
   assert.equal(status.service.version, '1.0.0')
@@ -904,8 +951,10 @@ test('a failed first install removes the newly installed consent helper during r
     if (fail && name === 'completed') { fail = false; throw new Error('injected after helper installation') }
     return step(tx, name, data)
   }
+  h.launchServicesCalls.length = 0
   await assert.rejects(h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' }), (error) => error.code === 'install-failed')
   assert.equal(existsSync(helper), false)
+  assert.equal(h.launchServicesCalls.some(([action, app]) => action === '-u' && app === helper), true)
   assert.equal((await h.controller.status()).service.state, 'absent')
 })
 
@@ -941,7 +990,9 @@ test('macOS uninstall preserves a modified user-visible helper', async (t) => {
   await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
   const helper = path.join(h.root, 'Applications', 'DSH Desktop Notify.app')
   writeFileSync(path.join(helper, 'user-owned.txt'), 'keep')
+  h.launchServicesCalls.length = 0
   const removed = await h.controller.uninstall({ profile: 'work' })
   assert.equal(removed.helperRemoved, false)
   assert.equal(readFileSync(path.join(helper, 'user-owned.txt'), 'utf8'), 'keep')
+  assert.equal(h.launchServicesCalls.some(([action, app]) => action === '-u' && app === helper), false)
 })

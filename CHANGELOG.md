@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.0-rc.5] - 2026-12-25
+
+Preview release candidate: macOS notification identity and cleanup fix on top of `4.1.0-rc.4`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.
+
+### Fixed
+
+- Give every managed helper its own `com.honorshine.dsh-desktop-notify` bundle identifier instead of sharing the upstream `fr.julienxx.oss.terminal-notifier` identifier. macOS caches notification names and icons by bundle identifier; the shared identity could leave **System Settings → Notifications** showing `terminal-notifier` or the old icon even when a notification rendered the new DeepSeek Harness branding. Upgrading from `4.1.0-rc.4` makes macOS treat the helper as a new notifier, so allow **DeepSeek Harness** again.
+- Unregister owned helper bundles from LaunchServices before replacing or deleting them, register the adopted consent bundle, and unregister inactive generation helpers after a successful install, update, repair or recovery. Rollback re-registers restored helper bundles. This prevents the plugin from leaving stale helper registrations behind when generations are replaced or removed. macOS still owns notification history and settings records for removed apps.
+
+### Verification
+
+- All 114 automated tests applicable on macOS pass: 66 unit tests, 12 attention tests and 36 macOS contract tests. The 26 Windows-native lifecycle tests are skipped on macOS and were not re-run on Windows in this session. Syntax checks and `git diff --check` pass.
+- On macOS 26.7.5 (25G450), x64, upgraded the daily DSH Desktop profile from the packed rc.4 artifact to the packed rc.5 artifact. The new LaunchAgent became healthy with the new bundle identifier and a valid ad-hoc signature, a real notification was delivered, and the new helper reported `authorization authorized`. After cleanup, NotificationCenter refresh and user approval of the new identity, System Settings showed a single **DeepSeek Harness** row with the DSH icon; the old `terminal-notifier` and duplicate rows were gone.
+
 ## [4.1.0-rc.4] - 2026-12-25
 
 Preview release candidate: the first macOS-native adaptation and validation on top of `4.1.0-rc.3`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.
