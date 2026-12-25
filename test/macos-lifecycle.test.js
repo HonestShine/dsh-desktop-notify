@@ -1082,3 +1082,68 @@ test('macOS uninstall preserves a modified user-visible helper', async (t) => {
   assert.equal(readFileSync(path.join(helper, 'user-owned.txt'), 'utf8'), 'keep')
   assert.equal(h.launchServicesCalls.some(([action, app]) => action === '-u' && app === helper), false)
 })
+
+test('in-app macOS repair refreshes LaunchServices registration without closing the host', async (t) => {
+  const h = await harness(t)
+  const installed = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const firstHelper = path.join(h.stateRoot, 'generations', installed.generation, 'terminal-notifier.app')
+  h.controller.isHostRunning = async () => true
+
+  await assert.rejects(
+    h.controller.repair({ profile: 'work' }),
+    (error) => error.code === 'host-running',
+  )
+  h.launchServicesCalls.length = 0
+  const healthy = await h.controller.repair({ profile: 'work', allowWhileRunning: true })
+  assert.equal(healthy.skipped, true)
+  assert.equal(h.launchServicesCalls.some(([action, app]) => action === '-f' && app === firstHelper), true)
+
+  await h.launchd.stop()
+  assert.equal((await h.controller.status()).service.state, 'degraded')
+  h.launchServicesCalls.length = 0
+  const degraded = await h.controller.repair({ profile: 'work', allowWhileRunning: true })
+  assert.equal(degraded.repaired, true)
+  assert.equal(h.launchd.loaded, true)
+  assert.equal(h.launchServicesCalls.some(([action, app]) => action === '-f' && app === firstHelper), true)
+
+  h.controller.isHostRunning = async () => false
+  await h.controller.uninstall({ profile: 'work' })
+  packageAt(h.root, 'work', '1.0.0')
+  h.controller.isHostRunning = async () => true
+  h.launchServicesCalls.length = 0
+  const rebuilt = await h.controller.repair({ profile: 'work', allowWhileRunning: true })
+  assert.equal(rebuilt.repaired, true)
+  const rebuiltHelper = path.join(h.stateRoot, 'generations', rebuilt.generation, 'terminal-notifier.app')
+  assert.equal(h.launchServicesCalls.some(([action, app]) => action === '-f' && app === rebuiltHelper), true)
+})
+
+test('managed macOS notifier delegates settings-page repair with the DSH profile', async () => {
+  const calls = []
+  const notifier = new ManagedMacNotifier({
+    config: { macos: { customNotifierPath: '', activateBundleId: '' } },
+    profile: 'work',
+    lifecycleController: {
+      repair: async (options) => { calls.push(options); return { ok: true, repaired: true } },
+    },
+  })
+  assert.deepEqual(await notifier.repairProtocol(), { ok: true, repaired: true })
+  assert.deepEqual(calls, [{ profile: 'work', allowWhileRunning: true }])
+
+  const coded = new ManagedMacNotifier({
+    config: { macos: { customNotifierPath: '', activateBundleId: '' } },
+    lifecycleController: {
+      repair: async () => { throw Object.assign(new Error('managed helper missing'), { code: 'helper-missing' }) },
+    },
+  })
+  assert.deepEqual(await coded.repairProtocol(), {
+    ok: false, code: 'helper-missing', error: 'managed helper missing',
+  })
+
+  const plain = new ManagedMacNotifier({
+    config: { macos: { customNotifierPath: '', activateBundleId: '' } },
+    lifecycleController: { repair: async () => { throw 'plain failure' } },
+  })
+  assert.deepEqual(await plain.repairProtocol(), {
+    ok: false, code: 'repair-failed', error: 'plain failure',
+  })
+})

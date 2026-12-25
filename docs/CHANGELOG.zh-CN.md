@@ -7,6 +7,27 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.0-rc.7] - 2026-12-25
+
+预览候选版：在 `4.1.0-rc.6` 基础上为 macOS 增加应用内通知注册修复。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。
+
+### 新增
+
+- macOS 的**打开系统通知设置**旁新增**修复通知按钮协议**按钮。与 Windows 动作一致，它会先请求确认，再调用 `POST /desktop-notify/repair-macos`。经过认证的路由要求 `confirm: true`，返回结构化错误，并转交 `ManagedMacNotifier.repairProtocol()`。
+- 内部 macOS 修复路径可以在 DSH Desktop 打开时运行。它仍获取生命周期锁、拒绝未完成日志与外来注册，且绝不改变已安装的包。它会刷新授权应用与活动代际 helper 的 LaunchServices 注册，并可重启已停止的 LaunchAgent，或从已安装的包与代际缓存重建缺失的自有 plist。
+- 更新 macOS 设置页文案，改用自有 DeepSeek Harness 通知身份，不再描述为 `terminal-notifier`。
+
+### 兼容性
+
+- 应用内修复要求 macOS 与受管安装；install、update、uninstall 和 recover 的 CLI 生命周期保护不变。既有 `POST /desktop-notify/repair-windows` 契约不变。
+- 包与生命周期 CLI 版本为 `4.1.0-rc.7`。GitHub 预览发布与 npm 发布仍分开管理；本次本地验证不包含 push 或发布。
+
+### 验证
+
+- macOS 上适用的全部 122 项自动化测试通过：67 项单元测试、12 项 attention 测试与 43 项 macOS 契约测试。26 项 Windows 原生生命周期测试在 macOS 上跳过，本次会话未在 Windows 上重新运行。语法检查与 `git diff --check` 通过。新增测试覆盖宿主运行期间的应用内修复、LaunchServices 刷新、缺失或停止的 LaunchAgent 修复；macOS 路由测试覆盖确认、转发、结构化失败与方法拒绝。
+- 在 macOS 26.7.5（25G450）、x64 上，将打包后的 rc.7 产物安装到日常 DeepSeek Harness Desktop profile。插件管理器报告插件已激活，设置槽位存在。Desktop 运行期间调用已安装包的 `ManagedMacNotifier.repairProtocol()`，分别验证了健康服务、以 `launchctl bootout` 停止的 LaunchAgent 以及缺失的自有 plist 三种情况，最后一种从已安装的包重建 plist。每次修复后的状态均为 healthy、loaded，代际为 `fcddbd46-e0b6-4d06-865b-ee288345462a`；helper 对协议 v2 ping 正常响应，LaunchServices 列出授权应用与活动代际 helper。
+- 自动化 UI 宿主没有屏幕录制权限，因此本次会话未对渲染后的设置页与真实 HTTP 点击进行截图验证；客户端槽位已激活，打包后的客户端包含新控件，路由与控制器链路通过自动化测试和已安装包的公开修复方法验证。
+
 ## [4.1.0-rc.6] - 2026-12-25
 
 预览候选版：在 `4.1.0-rc.5` 基础上修正 macOS 生命周期入口、回滚与清理。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。

@@ -4,9 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 
 import { normalizeConfig } from '../lib/normalize.js'
-import { requestRejection } from '../lib/routes.js'
+import { installRoutes, requestRejection } from '../lib/routes.js'
 import { DedupeWindow, questionDedupeKey, recentlyErrored } from '../lib/dedupe.js'
 import { Diagnostics } from '../lib/diagnostics.js'
 import { evaluateHealth } from '../lib/health.js'
@@ -1233,4 +1234,63 @@ test('protocol coordinator treats a busy recovery as ownership arbitration and c
   assert.equal(repaired.state, 'active')
   assert.equal(registerCalls, 2)
   await coordinator.release()
+})
+
+test('macOS repair route requires confirmation and forwards the service result', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  const routes = new Map()
+  let calls = 0
+  let result = { ok: true, repaired: true }
+  installRoutes({
+    webServer: {
+      register(route) {
+        routes.set(route.path, route)
+        return () => {}
+      },
+    },
+  }, {
+    repairMacosProtocol: async () => { calls += 1; return result },
+  })
+  const route = routes.get('/desktop-notify/repair-macos')
+  assert.ok(route)
+  const request = (method, body) => {
+    const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
+    req.method = method
+    req.headers = { 'content-type': 'application/json' }
+    return req
+  }
+  const response = () => ({
+    statusCode: 200,
+    headers: {},
+    body: '',
+    writableEnded: false,
+    setHeader(name, value) { this.headers[name] = value },
+    end(chunk = '') { this.body += chunk; this.writableEnded = true },
+  })
+
+  const missing = response()
+  await route.handler(request('POST', {}), missing)
+  assert.equal(missing.statusCode, 400)
+  assert.equal(JSON.parse(missing.body).code, 'confirmation-required')
+  assert.equal(calls, 0)
+
+  const confirmed = response()
+  await route.handler(request('POST', { confirm: true }), confirmed)
+  assert.equal(confirmed.statusCode, 200)
+  assert.deepEqual(JSON.parse(confirmed.body), result)
+  assert.equal(calls, 1)
+
+  result = { ok: false, code: 'repair-failed', error: 'helper remains broken' }
+  const failed = response()
+  await route.handler(request('POST', { confirm: true }), failed)
+  assert.equal(failed.statusCode, 500)
+  assert.deepEqual(JSON.parse(failed.body), result)
+  assert.equal(calls, 2)
+
+  const wrongMethod = response()
+  await route.handler(request('GET'), wrongMethod)
+  assert.equal(wrongMethod.statusCode, 405)
+  assert.equal(wrongMethod.headers.allow, 'POST')
+  assert.equal(calls, 2)
 })

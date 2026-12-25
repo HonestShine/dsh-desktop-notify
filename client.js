@@ -45,6 +45,10 @@ window.__ModuleLoader__.load({
       registerWindowsConfirm: '将重新注册 dshnotify: 协议，用于把系统通知中的按钮点击回传给 DeepSeek Harness。确认继续？',
       registerWindowsDone: '通知按钮协议已注册。',
       registerWindowsFailed: '协议注册失败',
+      registerMacos: '修复通知按钮协议',
+      registerMacosConfirm: '将重新注册 macOS 通知服务并刷新 LaunchServices 记录，用于修复通知和按钮点击回传。DSH 可以保持打开；确认继续？',
+      registerMacosDone: 'macOS 通知注册已修复。',
+      registerMacosFailed: 'macOS 通知注册修复失败',
       confirm: '确认注册',
       cancel: '取消',
       approvalGroup: '权限确认',
@@ -102,7 +106,7 @@ window.__ModuleLoader__.load({
       windowsAppIdPlaceholder: '自动识别',
       macosHelper: 'macOS 定制 notifier 路径',
       macosHelperDesc: '可选：指向自行构建的 terminal-notifier；留空使用内置版本。',
-      macosCaveat: 'macOS 通知身份显示为 terminal-notifier（系统限制），按钮、声音与点击回传均可正常使用。',
+      macosCaveat: 'macOS 通知以 DeepSeek Harness 显示；首次使用或权限被重置后，请在系统设置中允许通知。',
       saved: '设置已保存',
       saveFailed: '保存失败',
       loading: '加载配置…',
@@ -148,6 +152,10 @@ window.__ModuleLoader__.load({
       registerWindowsConfirm: 'This registers the dshnotify: protocol so buttons in system notifications can reach DeepSeek Harness. Continue?',
       registerWindowsDone: 'Notification action protocol registered.',
       registerWindowsFailed: 'Protocol registration failed',
+      registerMacos: 'Repair action protocol',
+      registerMacosConfirm: 'This refreshes the macOS notification service and LaunchServices registration so notifications and button clicks reach DeepSeek Harness. DSH can stay open. Continue?',
+      registerMacosDone: 'macOS notification registration repaired.',
+      registerMacosFailed: 'macOS notification registration repair failed',
       confirm: 'Confirm',
       cancel: 'Cancel',
       approvalGroup: 'Approvals',
@@ -205,7 +213,7 @@ window.__ModuleLoader__.load({
       windowsAppIdPlaceholder: 'Auto-detect',
       macosHelper: 'macOS custom notifier path',
       macosHelperDesc: 'Optional: a self-built terminal-notifier; leave empty to use the bundled one.',
-      macosCaveat: 'macOS shows notifications as terminal-notifier (system limitation); buttons, sound, and click callbacks still work.',
+      macosCaveat: 'macOS notifications appear as DeepSeek Harness. Allow them in System Settings on first use or after permissions are reset.',
       saved: 'Setting saved',
       saveFailed: 'Could not save setting',
       loading: 'Loading configuration…',
@@ -258,6 +266,7 @@ window.__ModuleLoader__.load({
           }),
           openSystemSettings: () => fetchJson(`${BASE}/open-notification-settings`, { method: 'POST', body: {} }),
           repairWindows: () => fetchJson(`${BASE}/repair-windows`, { method: 'POST', body: { confirm: true } }),
+          repairMacos: () => fetchJson(`${BASE}/repair-macos`, { method: 'POST', body: { confirm: true } }),
         })
         scope.slots.inject('settings.section', () => scope.slots.register({
           name: 'settings.section',
@@ -565,6 +574,7 @@ window.__ModuleLoader__.load({
       const [testState, setTestState] = React.useState('idle')
       const [testOutcome, setTestOutcome] = React.useState(null)
       const [windowsConfirm, setWindowsConfirm] = React.useState(false)
+      const [macosConfirm, setMacosConfirm] = React.useState(false)
       const [advanced, setAdvanced] = React.useState(false)
       const [timeoutDraft, setTimeoutDraft] = React.useState(String(approval.timeoutSeconds ?? 30))
       const [fileDraft, setFileDraft] = React.useState(sound.file ?? '')
@@ -699,6 +709,17 @@ window.__ModuleLoader__.load({
         }
       }, [props.repairWindows, flash, refreshStatus, t])
 
+      const repairMacos = React.useCallback(async () => {
+        setMacosConfirm(false)
+        try {
+          const result = await props.repairMacos()
+          flash(result.ok ? t('registerMacosDone') : `${t('registerMacosFailed')}: ${result.error ?? result.message ?? ''}`)
+          await refreshStatus()
+        } catch (error) {
+          flash(`${t('registerMacosFailed')}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }, [props.repairMacos, flash, refreshStatus, t])
+
       if (snapshot === undefined) {
         return h('div', { className: 'dtn-root' }, h('p', { className: 'dtn-status' }, t('loading')))
       }
@@ -772,11 +793,19 @@ window.__ModuleLoader__.load({
                       : t('macosActivationUnavailable'),
                   ]),
                 ]),
-                h('div', { className: 'dtn-controls', key: 'controls' }, h('button', {
-                  type: 'button', className: 'dtn-btn', key: 'open',
-                  onClick: () => { void props.openSystemSettings().catch(() => {}) },
-                }, t('openSettings'))),
+                h('div', { className: 'dtn-controls', key: 'controls' }, macosConfirm
+                  ? [
+                      h('button', { type: 'button', className: 'dtn-btn primary', key: 'yes', onClick: () => { void repairMacos() } }, t('confirm')),
+                      h('button', { type: 'button', className: 'dtn-btn', key: 'no', onClick: () => setMacosConfirm(false) }, t('cancel')),
+                    ]
+                  : [
+                      h('button', { type: 'button', className: 'dtn-btn', key: 'open', onClick: () => { void props.openSystemSettings().catch(() => {}) } }, t('openSettings')),
+                      h('button', { type: 'button', className: 'dtn-btn', key: 'fix', onClick: () => setMacosConfirm(true) }, t('registerMacos')),
+                    ]),
               ])
+            : null,
+          status?.platform === 'darwin' && macosConfirm
+            ? h('div', { className: 'dtn-row', key: 'macos-warning' }, h('div', { className: 'dtn-status dtn-warn' }, t('registerMacosConfirm')))
             : null,
           testState !== 'idle'
             ? h('div', { className: 'dtn-row', key: 'test-result' }, h('div', {

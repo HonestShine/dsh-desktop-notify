@@ -179,11 +179,12 @@ export default class DesktopNotifyService extends Service {
         canRepairProtocol: process.platform === 'win32',
       },
       macos: {
-        identity: notifier.macos?.identity ?? 'terminal-notifier',
+        identity: notifier.macos?.identity ?? 'managed-launch-agent',
         activateBundleId: notifier.macos?.activateBundleId ?? '',
         activateSource: notifier.macos?.activateSource ?? 'unavailable',
         customPath: this.config.macos.customNotifierPath,
         customPathValid: notifier.macos?.customPathValid === true,
+        canRepairProtocol: process.platform === 'darwin',
       },
       pendingApproval: this.pendingApproval !== undefined,
       lastOutcome: this.lastOutcome,
@@ -224,6 +225,18 @@ export default class DesktopNotifyService extends Service {
   async repairWindowsProtocol() {
     if (typeof this.notifier.repairProtocol !== 'function') {
       return { ok: false, error: 'the active transport has no Windows protocol registration' }
+    }
+    return await this.notifier.repairProtocol()
+  }
+
+  /**
+   * Refresh the managed macOS notification registration without changing the
+   * installed package. Intended for the settings-page repair button.
+   * @returns {Promise<object>} Lifecycle repair result or a structured error.
+   */
+  async repairMacosProtocol() {
+    if (process.platform !== 'darwin' || typeof this.notifier.repairProtocol !== 'function') {
+      return { ok: false, error: 'the active transport has no macOS notification registration' }
     }
     return await this.notifier.repairProtocol()
   }

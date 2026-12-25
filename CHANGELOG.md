@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.0-rc.7] - 2026-12-25
+
+Preview release candidate: adds in-app macOS notification registration repair on top of `4.1.0-rc.6`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.
+
+### Added
+
+- Add a macOS **Repair action protocol** button beside **Open system notification settings**. Like the Windows action, it asks for confirmation before calling `POST /desktop-notify/repair-macos`. The authenticated route requires `confirm: true`, returns structured errors, and forwards to `ManagedMacNotifier.repairProtocol()`.
+- Allow the internal macOS repair path to run while DSH Desktop is open. It still takes the lifecycle lock, refuses an unfinished journal or foreign registration, and never changes package membership. It refreshes LaunchServices registration for the consent app and active generation helper, and can restart a stopped LaunchAgent or recreate a missing owned plist from the installed package and generation cache.
+- Update the macOS settings copy to describe the owned DeepSeek Harness notification identity instead of `terminal-notifier`.
+
+### Compatibility
+
+- The in-app repair action requires macOS and a managed installation; the CLI lifecycle guard for install, update, uninstall and recover is unchanged. The existing `POST /desktop-notify/repair-windows` contract is unchanged.
+- Package and lifecycle CLI version are `4.1.0-rc.7`. GitHub preview publication and npm publication remain separate; no push or publication is part of this local verification.
+
+### Verification
+
+- All 122 automated tests applicable on macOS pass: 67 unit tests, 12 attention tests and 43 macOS contract tests. The 26 Windows-native lifecycle tests are skipped on macOS and were not re-run on Windows in this session. Syntax checks and `git diff --check` pass. New tests cover the in-app repair path while the host is running, LaunchServices refreshes, and missing or stopped LaunchAgent repair; the macOS route test covers confirmation, forwarding, structured failure and method rejection.
+- Installed the packed rc.7 artifact into the daily DeepSeek Harness Desktop profile on macOS 26.7.5 (25G450), x64. The plugin manager reported the plugin active and the settings slot present. Calling the installed package's `ManagedMacNotifier.repairProtocol()` while Desktop was running succeeded for a healthy service, for a LaunchAgent stopped with `launchctl bootout`, and for a missing owned plist; the last rebuilt the plist from the installed package. Each resulting status reported healthy and loaded with generation `fcddbd46-e0b6-4d06-865b-ee288345462a`; the helper responded to a protocol-v2 ping and LaunchServices listed the consent app plus the active generation helper.
+- The automated UI host did not have Screen Recording permission, so the rendered settings page and live HTTP click were not visually captured in this session; the client slot was active, the packaged client contains the new control, and the route/controller chain was exercised through automated tests and the installed package's public repair method.
+
 ## [4.1.0-rc.6] - 2026-12-25
 
 Preview release candidate: macOS lifecycle entrypoint, rollback and cleanup corrections on top of `4.1.0-rc.5`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.
