@@ -720,7 +720,7 @@ test('macOS lifecycle errors use the same error class as the CLI', async (t) => 
   )
 })
 
-test('macOS host detection refuses to run when process inspection fails', async (t) => {
+test('macOS host detection refuses to run when process inspection fails', { skip: process.platform !== 'darwin' ? 'macOS host inspection uses /bin/ps' : false }, async (t) => {
   const h = await harness(t)
   const controller = new MacLifecycleController({
     env: h.env, stateRoot: h.stateRoot, plistPath: launchAgentPlistPath(h.env), runner: h.launchd.run,

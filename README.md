@@ -122,7 +122,7 @@ No local clone required, one command:
 dsh plugin --profile web add github:HonestShine/dsh-desktop-notify
 ```
 
-- To pin a release: `dsh plugin --profile web add github:HonestShine/dsh-desktop-notify#v0.1.1`
+- To pin a release: `dsh plugin --profile web add github:HonestShine/dsh-desktop-notify#v4.1.0`
 - pnpm records the dependency as `github:HonestShine/dsh-desktop-notify#<commit sha>`; `dsh plugin` automatically adds packages that declare `dsh.bundle` to the profile's `dsh.profile.bundles`, so `cordis.patch.yml` does not need manual edits.
 - The plugin has no build scripts; pnpm's `prepare` only installs dependencies (`node-notifier`), so the `allowBuilds` prompt normally does not appear.
 - Requires Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (the `node-notifier@12` engine requirement, declared under `engines` in `package.json`).
@@ -135,16 +135,16 @@ The package is published as `@honorshine/dsh-desktop-notify`; a prebuilt install
 dsh plugin --profile web add @honorshine/dsh-desktop-notify
 ```
 
-- To pin a version: `dsh plugin --profile web add @honorshine/dsh-desktop-notify@0.1.1`
+- To pin a version: `dsh plugin --profile web add @honorshine/dsh-desktop-notify@4.1.0`
 - The npm package's `repository` field points back at this repository, so storefronts can link the two automatically.
 
 ### Notes
 
-- **External lifecycle controller (preview, Windows and macOS)**: close DSH, then install, update, repair or uninstall the notification integration as one recoverable transaction:
+- **External lifecycle controller (Windows and macOS)**: close DSH, then install, update, repair or uninstall the notification integration as one recoverable transaction:
 
 ```powershell
 # Run from an extracted checkout; the command is also installed as dsh-notify-lifecycle.
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.0-rc.7.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.0.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```

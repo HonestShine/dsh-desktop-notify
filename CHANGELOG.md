@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.0] - 2026-12-25
+
+Stable release: consolidates all changes from the `4.1.0` preview line (`4.1.0-rc.1` through `4.1.0-rc.7`). Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.1.0`.
+
+### Compatibility
+
+- Audited against DeepSeek Harness `0.4.0-alpha.1` (2026-12-23). Plugin-facing event, approval/question request, settings and route contracts are unchanged versus `0.3.0-rc.5`; no runtime code changes were required for the upstream update.
+- Host requirement is `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`; peer ranges are `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0` and `@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`.
+- Supported platforms are Windows and macOS only (Linux is unsupported; DSH Web is not a target).
+- The package and lifecycle CLI version are `4.1.0`.
+
+### Included
+
+- **Focus-free Windows approval decisions**: clicking the notification body or Reject / Allow once returns the decision without taking focus by default; `approval.focusOnClick` opts into activating DSH. Live Loader volatile configuration updates now reach the running service.
+- **Windows protocol lifecycle hardening**: startup compensation after a force-killed process or power loss, explicit repair and bounded transient retries, teardown waiting for unregistration, verified migration from the official launcher, cleanup of owned stable entry and launcher files, and preservation of foreign or modified files.
+- **Managed macOS notifications and lifecycle controller**: generation-pinned LaunchAgent helper, pinned Node runtime and helper, stable consent app at `~/Applications/DSH Desktop Notify.app`, notification action callbacks over authenticated protocol v2, DeepSeek Harness branding with the owned `com.honorshine.dsh-desktop-notify` bundle identifier, LaunchServices cleanup, and transactional install/update/repair/uninstall with journal, rollback and recovery.
+- **macOS settings repair**: the Notifications settings page can open system notification settings and, after confirmation, call `POST /desktop-notify/repair-macos` to refresh LaunchServices registrations and repair a stopped or missing owned LaunchAgent while DSH remains open.
+- **macOS lifecycle fixes**: optional `--expected-version`, the shared `LifecycleError` error vocabulary, fail-closed host-running detection, LaunchServices cleanup after repair and completed recovery, and consent/helper ownership and rollback handling.
+
+### Verification
+
+- Syntax checks pass for `index.js`, `client.js`, all `lib/*.js`, `assets/macos-notification-agent.mjs` and `bin/dsh-notify-lifecycle.js`.
+- On this Windows host, all applicable automated tests pass: 66 unit tests, 12 attention tests, 26 native Windows lifecycle tests and 42 macOS contract tests; 2 platform-specific tests are skipped on Windows.
+- macOS runtime validation was performed on macOS 26.7.5 (25G450), x64 during the 4.1.0 preview line (rc.4–rc.7): real LaunchAgent and LaunchServices registration, notification delivery, approval action callbacks, lifecycle install/update/repair/uninstall, and in-app macOS notification registration repair. The stable runtime code is identical to rc.7; see the preview entries for details.
+
 ## [4.1.0-rc.7] - 2026-12-25
 
 Preview release candidate: adds in-app macOS notification registration repair on top of `4.1.0-rc.6`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.

@@ -7,6 +7,31 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.0] - 2026-12-25
+
+正式版本：合并 `4.1.0` 预览系列（`4.1.0-rc.1` 至 `4.1.0-rc.7`）的全部变更。已发布到 GitHub Releases 与 npm：`@honorshine/dsh-desktop-notify@4.1.0`。
+
+### 兼容性
+
+- 已针对 DeepSeek Harness `0.4.0-alpha.1`（2026-12-23）完成核对。与上游 `0.3.0-rc.5` 相比，插件所依赖的事件、审批/提问请求、设置与路由契约均未变化，因此不需要修改运行时代码。
+- 宿主版本要求为 `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`；peer 范围为 `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0` 与 `@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`。
+- 支持平台仅为 Windows 与 macOS（不支持 Linux；DSH Web 不在支持范围）。
+- 包与生命周期 CLI 版本为 `4.1.0`。
+
+### 包含
+
+- **Windows 审批通知不抢焦点**：默认点击通知正文或「拒绝 / 允许一次」都会回传结果，但不抢占焦点；开启 `approval.focusOnClick` 后才会在点击时激活 DSH。Loader 的易变配置引用更新现在会实时生效到运行中的服务。
+- **Windows 协议生命周期加固**：进程被强杀或断电后，在一次获取所有权时进行启动补偿；显式修复与有界瞬时重试；teardown 等待注销完成；对官方启动器的经核对迁移；清理自有稳定入口与启动文件；保留外来或被修改的文件。
+- **受管的 macOS 通知与生命周期控制器**：代际固定的 LaunchAgent helper、固定 Node 运行时与消息代理、`~/Applications/DSH Desktop Notify.app` 稳定授权应用、经过认证的协议 v2 通知动作回调、以自有 `com.honorshine.dsh-desktop-notify` bundle identifier 显示的 DeepSeek Harness 品牌身份、LaunchServices 清理，以及带预写日志、回滚与恢复的安装/更新/修复/卸载事务。
+- **macOS 设置页修复**：在「通知提醒」设置页可以打开系统通知设置，并在确认后调用 `POST /desktop-notify/repair-macos` 刷新 LaunchServices 注册，并在 DSH 保持打开时修复已停止或缺失的自有 LaunchAgent。
+- **macOS 生命周期修正**：`--expected-version` 改为可选；Windows 与 macOS 共用 `LifecycleError` 错误语义；宿主探测失败时按运行中处理并失败关闭；修复与已完成恢复后补齐 LaunchServices 清理；完善授权应用与 helper 的归属与回滚处理。
+
+### 验证
+
+- `index.js`、`client.js`、全部 `lib/*.js`、`assets/macos-notification-agent.mjs` 与 `bin/dsh-notify-lifecycle.js` 均通过语法检查。
+- 在本 Windows 宿主机上，适用的自动化测试全部通过：66 项单元测试、12 项 attention 测试、26 项 Windows 原生生命周期测试与 42 项 macOS 契约测试；2 项平台相关测试在 Windows 上跳过。
+- macOS 运行验证在 `4.1.0` 预览系列（rc.4–rc.7）期间于 macOS 26.7.5（25G450）、x64 上完成：真实 LaunchAgent 与 LaunchServices 注册、通知投递、审批动作回调、生命周期安装/更新/修复/卸载，以及设置页内的 macOS 通知注册修复。正式版运行时代码与 rc.7 相同，详见各预览版本条目。
+
 ## [4.1.0-rc.7] - 2026-12-25
 
 预览候选版：在 `4.1.0-rc.6` 基础上为 macOS 增加应用内通知注册修复。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。

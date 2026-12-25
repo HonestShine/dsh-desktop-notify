@@ -121,7 +121,7 @@ dsh plugin --profile web add link:D:\Plugins\dsh-desktop-notify
 dsh plugin --profile web add github:HonestShine/dsh-desktop-notify
 ```
 
-- 想固定某个版本：`dsh plugin --profile web add github:HonestShine/dsh-desktop-notify#v0.1.1`
+- 想固定某个版本：`dsh plugin --profile web add github:HonestShine/dsh-desktop-notify#v4.1.0`
 - pnpm 会把依赖记录成 `github:HonestShine/dsh-desktop-notify#<commit sha>`；`dsh plugin` 会自动把带 `dsh.bundle` 的包加入该 profile 的 `dsh.profile.bundles`，不需要手工改 `cordis.patch.yml`。
 - 本插件没有构建脚本，git 安装时 pnpm 的 `prepare` 只会安装依赖（`node-notifier`），通常不会触发 `allowBuilds` 提示。
 - 需要 Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`（`node-notifier@12` 的引擎要求，已写入 `package.json` 的 `engines`）。
@@ -134,16 +134,16 @@ dsh plugin --profile web add github:HonestShine/dsh-desktop-notify
 dsh plugin --profile web add @honorshine/dsh-desktop-notify
 ```
 
-- 固定版本：`dsh plugin --profile web add @honorshine/dsh-desktop-notify@0.1.1`
+- 固定版本：`dsh plugin --profile web add @honorshine/dsh-desktop-notify@4.1.0`
 - npm 包的 `repository` 字段指向本仓库，市场会自动关联下载量。
 
 ### 说明
 
-- **外部生命周期控制器（Windows 与 macOS 预览）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为可恢复的事务执行：
+- **外部生命周期控制器（Windows 与 macOS）**：关闭 DSH 后，用独立控制器把安装、更新、修复、卸载作为可恢复的事务执行：
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.0-rc.7.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.0.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```
