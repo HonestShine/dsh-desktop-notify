@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import net from 'node:net'
 import { EventEmitter } from 'node:events'
@@ -12,7 +12,10 @@ import { fileURLToPath } from 'node:url'
 import {
   PROTOCOL_VERSION, createNotificationAgent, defaultDelivery, interactiveOutcome, isDirectEntry, notificationArgs,
 } from '../assets/macos-notification-agent.mjs'
-import { MacLifecycleController, brandNotificationApp, locateTerminalNotifierApp } from '../lib/macos-lifecycle.js'
+import {
+  MacLifecycleController, brandNotificationApp, desktopResourcesRoots, locateTerminalNotifierApp,
+  nodeRuntimeCandidates, resolveNodeRuntime,
+} from '../lib/macos-lifecycle.js'
 import { MacServiceClient, ManagedMacNotifier, SERVICE_LABEL, launchAgentPlistPath, macStateRoot } from '../lib/macos-service.js'
 import { digestDirectory, digestPayloadFiles, sha256 } from '../lib/lifecycle-core.js'
 
@@ -45,6 +48,68 @@ test('managed helper discovery supports the node-notifier 12 compact bundle and 
   assert.equal(locateTerminalNotifierApp(path.join(legacy, 'package.json')), legacyApp)
   mkdirSync(path.join(root, 'missing', 'vendor'), { recursive: true })
   assert.equal(locateTerminalNotifierApp(path.join(root, 'missing', 'package.json')), undefined)
+})
+
+test('macOS runtime discovery selects the standalone DSH Desktop Node, never Electron', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-runtime-discovery-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const resources = path.join(root, 'DeepSeek Harness.app', 'Contents', 'Resources')
+  const executable = path.join(root, 'DeepSeek Harness.app', 'Contents', 'MacOS', 'DeepSeek Harness')
+  const installDir = path.join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh')
+  const bundled = path.join(resources, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node')
+  mkdirSync(path.dirname(executable), { recursive: true })
+  mkdirSync(path.join(resources, 'app.asar'), { recursive: true })
+  mkdirSync(path.dirname(bundled), { recursive: true })
+  writeFileSync(executable, 'electron')
+  chmodSync(executable, 0o755)
+  writeFileSync(bundled, 'standalone node')
+  chmodSync(bundled, 0o755)
+  const env = { DSH_INSTALL_DIR: installDir, DSH_NODE_EXECUTABLE: executable, PATH: path.join(root, 'no-path') }
+  const options = { execPath: executable, isElectron: true }
+  assert.deepEqual(desktopResourcesRoots(env, options), [resources])
+  assert.equal(nodeRuntimeCandidates(env, options)[0], bundled)
+  assert.equal(nodeRuntimeCandidates(env, options).includes(executable), false)
+
+  const calls = []
+  const result = await resolveNodeRuntime({
+    env, ...options,
+    runner: async (file, args) => { calls.push([file, args]); return { ok: true, stdout: 'v24.22.3\n' } },
+  })
+  assert.equal(result.path, realpathSync(bundled))
+  assert.equal(result.version, 'v24.22.3')
+  assert.deepEqual(calls, [[realpathSync(bundled), ['--version']]])
+
+  const electronCalls = []
+  await assert.rejects(resolveNodeRuntime({
+    env, ...options, configured: executable,
+    runner: async (...args) => { electronCalls.push(args); return { ok: true, stdout: 'v26.0.0' } },
+  }), (error) => error.code === 'runtime-invalid' && /Electron app binary/u.test(error.message))
+  assert.deepEqual(electronCalls, [])
+})
+
+test('macOS runtime discovery rejects old Node and missing explicit overrides', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-runtime-version-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const old = path.join(root, 'old-node')
+  const current = path.join(root, 'node')
+  for (const file of [old, current]) {
+    writeFileSync(file, 'fake node')
+    chmodSync(file, 0o755)
+  }
+  const calls = []
+  const result = await resolveNodeRuntime({
+    env: { PATH: root }, execPath: old, isElectron: false,
+    runner: async (file) => {
+      calls.push(file)
+      return { ok: true, stdout: file === realpathSync(old) ? 'v20.19.0\n' : 'v24.22.3\n' }
+    },
+  })
+  assert.equal(result.path, realpathSync(current))
+  assert.deepEqual(calls, [realpathSync(old), realpathSync(current)])
+  await assert.rejects(resolveNodeRuntime({
+    env: {}, configured: path.join(root, 'missing-node'), isElectron: false, execPath: current,
+    runner: async () => ({ ok: true, stdout: 'v24.22.3' }),
+  }), (error) => error.code === 'runtime-invalid' && /DSH_NOTIFY_NODE/u.test(error.message))
 })
 
 class FakeLaunchd {
@@ -168,6 +233,34 @@ async function harness(t, options = {}) {
   t.after(async () => { await launchd.stop() })
   return { root, env, stateRoot, controller, launchd, dsh, events, preparePayload }
 }
+
+test('macOS lifecycle uses the installed DSH CLI even when dsh is not on PATH', async (t) => {
+  const h = await harness(t)
+  const resources = path.join(h.root, 'DeepSeek Harness.app', 'Contents', 'Resources')
+  const cli = path.join(resources, 'runtime', 'cli', 'bin', 'dsh')
+  mkdirSync(path.dirname(cli), { recursive: true })
+  writeFileSync(cli, '#!/bin/sh\n')
+  chmodSync(cli, 0o755)
+  const source = path.join(h.root, 'source-package')
+  mkdirSync(source)
+  writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: PACKAGE, version: '4.1.0-rc.4' }))
+  const env = {
+    ...h.env,
+    DSH_INSTALL_DIR: path.join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh'),
+    PATH: path.join(h.root, 'empty-path'),
+  }
+  const calls = []
+  const controller = new MacLifecycleController({
+    env, stateRoot: h.stateRoot, plistPath: launchAgentPlistPath(env), runner: h.launchd.run,
+    commandRunner: async (command, args, timeout) => { calls.push([command, args, timeout]); return await h.dsh(args) },
+    preparePayload: h.preparePayload, isHostRunning: async () => false, healthAttempts: 1, healthDelayMs: 0,
+    retryDelayMs: 0, pingTimeoutMs: 300,
+  })
+  h.launchd.controller = controller
+  const result = await controller.install('install', { profile: 'desktop', spec: source, expectedVersion: '4.1.0-rc.4' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(calls, [[cli, ['plugin', '--profile', 'desktop', 'add', source], 300_000]])
+})
 
 function rawExchange(port, value) {
   return new Promise((resolve, reject) => {
