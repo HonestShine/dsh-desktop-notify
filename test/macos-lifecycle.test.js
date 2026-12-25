@@ -5,15 +5,16 @@ import {
   cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import net from 'node:net'
+import { EventEmitter } from 'node:events'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  PROTOCOL_VERSION, createNotificationAgent, isDirectEntry, notificationArgs,
+  PROTOCOL_VERSION, createNotificationAgent, defaultDelivery, interactiveOutcome, isDirectEntry, notificationArgs,
 } from '../assets/macos-notification-agent.mjs'
-import { MacLifecycleController, locateTerminalNotifierApp } from '../lib/macos-lifecycle.js'
+import { MacLifecycleController, brandNotificationApp, locateTerminalNotifierApp } from '../lib/macos-lifecycle.js'
 import { MacServiceClient, ManagedMacNotifier, SERVICE_LABEL, launchAgentPlistPath, macStateRoot } from '../lib/macos-service.js'
-import { digestPayloadFiles, sha256 } from '../lib/lifecycle-core.js'
+import { digestDirectory, digestPayloadFiles, sha256 } from '../lib/lifecycle-core.js'
 
 const PACKAGE = '@honorshine/dsh-desktop-notify'
 
@@ -53,6 +54,7 @@ class FakeLaunchd {
   fail = new Set()
   controller
   deliveries = []
+  deliveryResult = { sent: true }
 
   async stop() {
     if (this.active) await this.active.close()
@@ -69,7 +71,8 @@ class FakeLaunchd {
     this.active = await createNotificationAgent({
       secret: readFileSync(path.join(this.controller.stateRoot, 'secret.key')),
       generation: manifest.generation, stateRoot: this.controller.stateRoot,
-      deliver: async (payload) => { this.deliveries.push(payload); return { sent: true } },
+      protocolVersion: manifest.protocol,
+      deliver: async (payload) => { this.deliveries.push(payload); return this.deliveryResult },
     })
     this.loaded = true
   }
@@ -143,20 +146,22 @@ async function harness(t, options = {}) {
     const generation = randomUUID()
     const staging = path.join(stateRoot, 'generations', `.stage-${generation}`)
     const final = path.join(stateRoot, 'generations', generation)
+    if (!existsSync(path.join(stateRoot, 'secret.key'))) writeFileSync(path.join(stateRoot, 'secret.key'), randomBytes(32))
     mkdirSync(path.join(staging, 'runtime'), { recursive: true })
     mkdirSync(path.join(staging, 'assets'), { recursive: true })
     mkdirSync(path.join(staging, 'terminal-notifier.app', 'Contents', 'MacOS'), { recursive: true })
     writeFileSync(path.join(staging, 'runtime', 'node'), 'test runtime')
     writeFileSync(path.join(staging, 'assets', 'macos-notification-agent.mjs'), 'test agent')
-    writeFileSync(path.join(staging, 'terminal-notifier.app', 'Contents', 'MacOS', 'terminal-notifier'), 'test helper')
-    const manifest = { v: 1, protocol: 1, generation, version, createdAt: new Date().toISOString(), payloadSha256: digestPayloadFiles(staging) }
+    writeFileSync(path.join(staging, 'terminal-notifier.app', 'Contents', 'MacOS', 'terminal-notifier'), `test helper ${version}`)
+    const manifest = { v: 1, protocol: PROTOCOL_VERSION, generation, version, createdAt: new Date().toISOString(), payloadSha256: digestPayloadFiles(staging) }
     writeFileSync(path.join(staging, 'manifest.json'), JSON.stringify(manifest))
     renameSync(staging, final)
     return { generation, manifest }
   }
+  const healthOptions = options.useDefaultHealth ? {} : { healthAttempts: 1, healthDelayMs: 0 }
   const controller = new MacLifecycleController({
     env, stateRoot, plistPath: launchAgentPlistPath(env), runner: launchd.run, dsh, preparePayload,
-    isHostRunning: async () => false, healthAttempts: 1, healthDelayMs: 0, retryDelayMs: 0,
+    isHostRunning: async () => false, ...healthOptions, retryDelayMs: 0,
     pingTimeoutMs: 300, legacyAdapters: options.legacyAdapters ?? [],
   })
   launchd.controller = controller
@@ -195,7 +200,7 @@ test('managed IPC authenticates requests and responses and rejects replay', asyn
   const client = new MacServiceClient({ stateRoot: root, timeoutMs: 1000 })
   const ping = await client.ping()
   assert.equal(ping.generation, 'generation-test-1')
-  assert.equal(ping.protocol, 1)
+  assert.equal(ping.protocol, PROTOCOL_VERSION)
   assert.equal((await client.notify({ title: '标题', message: '正文', group: 'a-1', sound: 'Glass', activate: 'com.example.app' })).sent, true)
   assert.deepEqual(delivered[0], { method: 'notify', title: '标题', message: '正文', group: 'a-1', sound: 'Glass', activate: 'com.example.app' })
 
@@ -211,6 +216,27 @@ test('managed IPC authenticates requests and responses and rejects replay', asyn
   const badMethod = signedRequest(secret, { method: 'execute' })
   assert.equal((await rawExchange(agent.ready.port, badMethod)).result.error, 'unsupported-method')
   assert.equal(delivered.length, 1)
+})
+
+test('agent keeps the response socket open while an interactive action is pending', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-agent-pending-'))
+  const secret = randomBytes(32)
+  writeFileSync(path.join(root, 'secret.key'), secret)
+  const agent = await createNotificationAgent({
+    secret, generation: 'generation-test-1', stateRoot: root,
+    deliver: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5300))
+      return { sent: true, outcome: { reason: 'timeout' } }
+    },
+  })
+  t.after(async () => { await agent.close(); rmSync(root, { recursive: true, force: true }) })
+  const client = new MacServiceClient({ stateRoot: root, timeoutMs: 7000 })
+
+  const result = await client.notify({
+    title: '审批', message: '等待用户操作', group: 'pending-1',
+    actions: [{ id: 'reject', label: '拒绝' }], timeoutSeconds: 5,
+  })
+  assert.deepEqual(result, { sent: true, outcome: { reason: 'timeout' } })
 })
 
 test('agent delivery uses fixed executable and rejects option injection', () => {
@@ -288,6 +314,7 @@ test('macOS lifecycle installs, serves notifications, updates by kickstart, repa
   const bootsBefore = h.launchd.calls.filter((name) => name === 'bootstrap').length
   const updated = await c.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' })
   assert.notEqual(updated.generation, installed.generation)
+  assert.equal(updated.skipped, false)
   assert.equal(sha256(readFileSync(plist)), plistHash)
   assert.equal(h.launchd.calls.filter((name) => name === 'bootstrap').length, bootsBefore)
   assert.equal(h.launchd.calls.includes('kickstart'), true)
@@ -298,6 +325,49 @@ test('macOS lifecycle installs, serves notifications, updates by kickstart, repa
   assert.equal((await c.status()).service.state, 'absent')
   assert.equal(existsSync(path.join(h.stateRoot, 'generations')), true)
   assert.equal(readdirNames(path.join(h.stateRoot, 'generations')).length, 0)
+})
+
+test('macOS lifecycle keeps polling through a Gatekeeper-delayed first launch', async (t) => {
+  const h = await harness(t, { useDefaultHealth: true })
+  h.controller.sleep = async () => {}
+  const actualPing = h.controller.client.ping.bind(h.controller.client)
+  let coldStartFailures = 18
+  let attempts = 0
+  h.controller.client.ping = async () => {
+    attempts += 1
+    if (coldStartFailures > 0) {
+      coldStartFailures -= 1
+      throw new Error('service unavailable during first-launch scan')
+    }
+    return actualPing()
+  }
+
+  const installed = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  assert.equal(installed.registration, 'managed-launch-agent')
+  assert.equal(attempts, 19)
+})
+
+test('macOS rollback restores and health-checks a protocol 1 generation', async (t) => {
+  const h = await harness(t)
+  const first = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const manifestPath = path.join(h.stateRoot, 'generations', first.generation, 'manifest.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.protocol = 1
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+  await h.launchd.stop()
+  await h.launchd.start()
+  assert.equal((await h.controller.status()).ok, true)
+
+  h.launchd.fail.add('kickstart')
+  await assert.rejects(
+    h.controller.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' }),
+    (error) => error.code === 'registration-not-confirmed',
+  )
+  assert.equal(h.launchd.loaded, true)
+  const restored = await h.controller.status()
+  assert.equal(restored.ok, true)
+  assert.equal(restored.service.version, '1.0.0')
+  assert.equal(restored.service.generation, first.generation)
 })
 
 test('custom notifier path keeps macOS notifications unavailable even while a service is healthy', async (t) => {
@@ -418,7 +488,7 @@ test('repair restores a missing owned plist and a failed repair leaves it absent
   await assert.rejects(c.repair({ profile: 'work' }), (error) => error.code === 'registration-not-confirmed')
   assert.equal(existsSync(plist), false)
   assert.equal(h.launchd.loaded, false)
-  assert.equal(realpathSync.native(path.join(h.stateRoot, 'current')), path.join(h.stateRoot, 'generations', installed.generation))
+  assert.equal(realpathSync.native(path.join(h.stateRoot, 'current')), realpathSync.native(path.join(h.stateRoot, 'generations', installed.generation)))
   assert.equal((await c.status()).service.state, 'degraded')
 
   h.launchd.fail.delete('bootstrap')
@@ -466,7 +536,7 @@ test('recover removes a switched-in generation before registration leaves the fr
   const prepared = await h.preparePayload('1.0.0')
   const generationDir = path.join(h.stateRoot, 'generations', prepared.generation)
   symlinkSync(generationDir, h.controller.currentPath, process.platform === 'win32' ? 'junction' : 'dir')
-  assert.equal(realpathSync.native(h.controller.currentPath), generationDir)
+  assert.equal(realpathSync.native(h.controller.currentPath), realpathSync.native(generationDir))
   const journal = path.join(h.stateRoot, 'transactions', 'journal.json')
   const tx = {
     id: randomUUID(), kind: 'repair', phase: 'prepared', profile: 'work', steps: [], createdAt: new Date().toISOString(),
@@ -548,4 +618,237 @@ test('macOS uninstall removes only UUID-named owned generations and preserves fo
   await h.controller.uninstall({ profile: 'work' })
   assert.equal(readFileSync(path.join(foreign, 'keep.txt'), 'utf8'), 'not owned by the notification controller')
   assert.deepEqual(readdirNames(generations), ['foreign-cache'])
+})
+
+test('interactive notification arguments are bounded and preserve the raw labels', () => {
+  const actions = [{ id: 'reject', label: '拒绝' }, { id: 'allow-once', label: '允许一次' }]
+  assert.deepEqual(
+    notificationArgs({ method: 'notify', title: '审批', message: '是否继续？', group: 'desk-1', actions, timeoutSeconds: 45 }, '/managed/terminal-notifier'),
+    {
+      executable: '/managed/terminal-notifier',
+      args: ['-title', '审批', '-message', '是否继续？', '-group', 'desk-1', '-action', '拒绝', '-action', '允许一次', '-timeout', '45'],
+    },
+  )
+  assert.throws(() => notificationArgs({
+    method: 'notify', title: 't', message: 'm', group: 'g', actions: [{ id: 'same', label: 'A' }, { id: 'SAME', label: 'B' }], timeoutSeconds: 5,
+  }, '/helper'), /invalid-actions/u)
+  assert.throws(() => notificationArgs({ method: 'notify', title: 't', message: 'm', actions, timeoutSeconds: 5 }, '/helper'), /invalid-group/u)
+  assert.throws(() => notificationArgs({ method: 'notify', title: 't', message: 'm', group: 'g', actions, timeoutSeconds: 4 }, '/helper'), /invalid-timeout/u)
+  assert.throws(() => notificationArgs({ method: 'notify', title: 't', message: 'm', group: 'g', actions: [{ id: 'a', label: 'A,B' }], timeoutSeconds: 5 }, '/helper'), /invalid-actions/u)
+  assert.equal(notificationArgs({ method: 'notify', title: 't', message: 'm' }, '/helper').args.includes('-action'), false)
+})
+
+test('interactive helper outcomes prefer exact action labels over reserved marker text', () => {
+  const actions = [{ id: 'special', label: '@TIMEOUT' }, { id: 'reject', label: '拒绝' }]
+  assert.deepEqual(interactiveOutcome(actions, '拒绝\n', 0), { reason: 'action', actionId: 'reject', label: '拒绝' })
+  assert.deepEqual(interactiveOutcome(actions, '@TIMEOUT\n', 0), { reason: 'action', actionId: 'special', label: '@TIMEOUT' })
+  assert.deepEqual(interactiveOutcome(actions, '@ACTIONCLICKED\n', 0), { reason: 'click' })
+  assert.deepEqual(interactiveOutcome(actions, '@CLOSED\n', 0), { reason: 'dismissed' })
+  assert.deepEqual(interactiveOutcome(actions, '', 6), { reason: 'timeout' })
+  assert.equal(interactiveOutcome(actions, 'unrecognized', 0), undefined)
+  assert.equal(interactiveOutcome(actions, '', 1), undefined)
+})
+
+function fakeChildProcess() {
+  const child = new EventEmitter()
+  child.stdout = new EventEmitter()
+  child.stderr = new EventEmitter()
+  child.killed = false
+  child.kill = () => { child.killed = true; return true }
+  return child
+}
+
+test('default macOS delivery resolves interactive actions, timeouts, dismissal and permission errors', async () => {
+  const children = []
+  const invocations = []
+  const deliver = defaultDelivery('/managed/terminal-notifier', 16, (executable, args, options) => {
+    const child = fakeChildProcess()
+    children.push(child)
+    invocations.push({ executable, args, options })
+    return child
+  })
+  const request = {
+    method: 'notify', title: '审批', message: '是否继续？', group: 'desk-action',
+    actions: [{ id: 'reject', label: '拒绝' }], timeoutSeconds: 30,
+  }
+  const selected = deliver(request)
+  assert.deepEqual(invocations.at(-1), {
+    executable: '/managed/terminal-notifier',
+    args: ['-title', '审批', '-message', '是否继续？', '-group', 'desk-action', '-action', '拒绝', '-timeout', '30'],
+    options: { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+  })
+  children.at(-1).emit('exit', 0)
+  const selectedLabel = Buffer.from('拒绝\n')
+  children.at(-1).stdout.emit('data', selectedLabel.subarray(0, 2))
+  children.at(-1).stdout.emit('data', selectedLabel.subarray(2))
+  children.at(-1).emit('close', 0)
+  assert.deepEqual(await selected, { sent: true, outcome: { reason: 'action', actionId: 'reject', label: '拒绝' } })
+
+  const timedOut = deliver({ ...request, group: 'desk-timeout' })
+  children.at(-1).emit('close', 6)
+  assert.deepEqual(await timedOut, { sent: true, outcome: { reason: 'timeout' } })
+
+  const dismissed = deliver({ ...request, group: 'desk-dismiss' })
+  children.at(-1).stdout.emit('data', Buffer.from('@CLOSED\n'))
+  children.at(-1).emit('close', 0)
+  assert.deepEqual(await dismissed, { sent: true, outcome: { reason: 'dismissed' } })
+
+  const denied = deliver({ ...request, group: 'desk-denied' })
+  children.at(-1).stderr.emit('data', Buffer.from('Could not request notification permission: Notifications are not allowed for this application'))
+  children.at(-1).emit('close', 3)
+  await assert.rejects(denied, /notifications-not-authorized/u)
+
+  const waiting = deliver({ ...request, group: 'desk-close' })
+  const closed = deliver({ method: 'close', group: 'desk-close' })
+  assert.deepEqual(await waiting, { sent: true, outcome: { reason: 'dismissed' } })
+  assert.equal(children.at(-2).killed, true)
+  children.at(-1).emit('close', 0)
+  assert.deepEqual(await closed, { sent: true })
+})
+
+test('managed macOS notifier sends protocol 2 actions and validates action callbacks', async (t) => {
+  const h = await harness(t)
+  await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const notifier = new ManagedMacNotifier({
+    config: { macos: { customNotifierPath: '', activateBundleId: '' }, sound: { mode: 'none', systemName: '' } },
+    stateRoot: h.stateRoot,
+  })
+  const actions = [{ id: 'reject', label: '拒绝' }, { id: 'allow-once', label: '允许一次' }]
+  let handle
+  h.launchd.deliveryResult = { sent: true, outcome: { reason: 'action', actionId: 'reject', label: '拒绝' } }
+  assert.deepEqual(await notifier.show({
+    title: '审批', body: '是否继续？', actions, timeoutSeconds: 45, onHandle: (value) => { handle = value },
+  }), { reason: 'action', actionId: 'reject', label: '拒绝' })
+  const delivered = h.launchd.deliveries.at(-1)
+  assert.deepEqual(delivered.actions, actions)
+  assert.equal(delivered.timeoutSeconds, 45)
+  assert.match(delivered.group, /^desktop-notify-/u)
+  assert.equal(handle.group, delivered.group)
+
+  h.launchd.deliveryResult = { sent: true, outcome: { reason: 'action', actionId: 'reject', label: '伪造标签' } }
+  assert.deepEqual(await notifier.show({ title: '审批', body: '正文', actions }), { reason: 'unknown' })
+  h.launchd.deliveryResult = { sent: true, outcome: { reason: 'dismissed' } }
+  assert.deepEqual(await notifier.show({ title: '审批', body: '正文', actions }), { reason: 'dismissed' })
+  h.launchd.deliveryResult = { sent: true }
+  assert.deepEqual(await notifier.show({ title: '通知', body: '正文' }), { reason: 'sent' })
+})
+
+test('macOS lifecycle installs, restores and removes the user-visible consent helper', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  const helper = path.join(h.root, 'Applications', 'DSH Desktop Notify.app')
+  const installed = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const firstGeneration = path.join(h.stateRoot, 'generations', installed.generation, 'terminal-notifier.app')
+  assert.equal(digestDirectory(helper), digestDirectory(firstGeneration))
+  assert.equal(readFileSync(path.join(helper, 'Contents', 'MacOS', 'terminal-notifier'), 'utf8'), 'test helper 1.0.0')
+
+  const updated = await h.controller.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' })
+  assert.equal(updated.helperApp, helper)
+  assert.equal(readFileSync(path.join(helper, 'Contents', 'MacOS', 'terminal-notifier'), 'utf8'), 'test helper 2.0.0')
+
+  rmSync(helper, { recursive: true, force: true })
+  const repaired = await h.controller.repair({ profile: 'work' })
+  assert.equal(repaired.skipped, false)
+  assert.equal(repaired.helperInstalled, true)
+  assert.equal(readFileSync(path.join(helper, 'Contents', 'MacOS', 'terminal-notifier'), 'utf8'), 'test helper 2.0.0')
+
+  const removed = await h.controller.uninstall({ profile: 'work' })
+  assert.equal(removed.helperRemoved, true)
+  assert.equal(existsSync(helper), false)
+})
+
+test('macOS helper branding writes the DSH name and icon before re-signing', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-notifier-brand-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const app = path.join(root, 'helper.app')
+  mkdirSync(path.join(app, 'Contents', 'Resources'), { recursive: true })
+  mkdirSync(path.join(app, 'Contents', '_CodeSignature'), { recursive: true })
+  writeFileSync(path.join(app, 'Contents', 'Info.plist'), '<plist version="1.0"><dict>\n<key>CFBundleIdentifier</key><string>fr.julienxx.oss.terminal-notifier</string>\n<key>CFBundleName</key><string>terminal-notifier</string>\n<key>CFBundleIconFile</key><string>Terminal</string>\n</dict></plist>')
+  writeFileSync(path.join(app, 'Contents', 'Resources', 'Terminal.icns'), 'old icon')
+  writeFileSync(path.join(app, 'Contents', '_CodeSignature', 'CodeResources'), 'old signature')
+  const icon = path.join(root, 'dsh.icns')
+  writeFileSync(icon, 'dsh icon')
+  const calls = []
+  await brandNotificationApp(app, icon, async (executable, args) => { calls.push([executable, args]); return { ok: true } })
+  const plist = readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8')
+  assert.match(plist, /<key>CFBundleName<\/key><string>DeepSeek Harness<\/string>/u)
+  assert.match(plist, /<key>CFBundleDisplayName<\/key>\s*<string>DeepSeek Harness<\/string>/u)
+  assert.match(plist, /<key>CFBundleIdentifier<\/key><string>fr\.julienxx\.oss\.terminal-notifier<\/string>/u)
+  assert.equal(readFileSync(path.join(app, 'Contents', 'Resources', 'Terminal.icns'), 'utf8'), 'dsh icon')
+  assert.equal(existsSync(path.join(app, 'Contents', '_CodeSignature')), false)
+  assert.equal(calls[0][0], '/usr/bin/codesign')
+  assert.deepEqual(calls[0][1].slice(0, 4), ['--force', '--deep', '--sign', '-'])
+  assert.deepEqual(calls[1][1].slice(0, 4), ['--verify', '--deep', '--strict', app])
+})
+
+test('a failed update restores the previous notification helper after replacement', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  const installed = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const helper = path.join(h.root, 'Applications', 'DSH Desktop Notify.app', 'Contents', 'MacOS', 'terminal-notifier')
+  assert.equal(readFileSync(helper, 'utf8'), 'test helper 1.0.0')
+  const step = h.controller.store.step.bind(h.controller.store)
+  let fail = true
+  h.controller.store.step = (tx, name, data) => {
+    if (fail && name === 'completed') { fail = false; throw new Error('injected after helper replacement') }
+    return step(tx, name, data)
+  }
+  await assert.rejects(h.controller.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' }), (error) => error.code === 'update-failed')
+  assert.equal(readFileSync(helper, 'utf8'), 'test helper 1.0.0')
+  const status = await h.controller.status()
+  assert.equal(status.ok, true)
+  assert.equal(status.service.version, '1.0.0')
+  assert.equal(status.service.generation, installed.generation)
+})
+
+test('a failed first install removes the newly installed consent helper during rollback', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  const helper = path.join(h.root, 'Applications', 'DSH Desktop Notify.app')
+  const step = h.controller.store.step.bind(h.controller.store)
+  let fail = true
+  h.controller.store.step = (tx, name, data) => {
+    if (fail && name === 'completed') { fail = false; throw new Error('injected after helper installation') }
+    return step(tx, name, data)
+  }
+  await assert.rejects(h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' }), (error) => error.code === 'install-failed')
+  assert.equal(existsSync(helper), false)
+  assert.equal((await h.controller.status()).service.state, 'absent')
+})
+
+test('macOS helper install adopts an identical copy and refuses to overwrite a foreign app', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  const helper = path.join(h.root, 'Applications', 'DSH Desktop Notify.app')
+  const installed = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const saved = path.join(h.root, 'saved-helper.app')
+  cpSync(helper, saved, { recursive: true })
+  await h.controller.uninstall({ profile: 'work' })
+  assert.equal(existsSync(helper), false)
+  cpSync(saved, helper, { recursive: true })
+  const again = await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  assert.equal(again.helperApp, helper)
+  assert.equal(readFileSync(path.join(helper, 'Contents', 'MacOS', 'terminal-notifier'), 'utf8'), 'test helper 1.0.0')
+
+  // A copy the controller cannot recognize is user data, even if it lives at
+  // the path where the controller normally installs its consent anchor.
+  await h.controller.uninstall({ profile: 'work' })
+  mkdirSync(path.dirname(helper), { recursive: true })
+  cpSync(saved, helper, { recursive: true })
+  writeFileSync(path.join(helper, 'user-owned.txt'), 'keep')
+  await assert.rejects(h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' }), (error) => error.code === 'helper-install-conflict')
+  assert.equal(readFileSync(path.join(helper, 'user-owned.txt'), 'utf8'), 'keep')
+  assert.equal((await h.controller.status()).service.state, 'absent')
+  assert.equal(h.launchd.loaded, false)
+})
+
+test('macOS uninstall preserves a modified user-visible helper', async (t) => {
+  const h = await harness(t)
+  packageAt(h.root, 'work', '1.0.0')
+  await h.controller.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const helper = path.join(h.root, 'Applications', 'DSH Desktop Notify.app')
+  writeFileSync(path.join(helper, 'user-owned.txt'), 'keep')
+  const removed = await h.controller.uninstall({ profile: 'work' })
+  assert.equal(removed.helperRemoved, false)
+  assert.equal(readFileSync(path.join(helper, 'user-owned.txt'), 'utf8'), 'keep')
 })

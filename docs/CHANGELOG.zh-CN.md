@@ -7,6 +7,29 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.0-rc.4] - 2026-12-25
+
+预览候选版：在 `4.1.0-rc.3` 基础上首次进行 macOS 原生适配与验证。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。
+
+### 新增
+
+- 在受管 macOS 通知路径中支持审批动作。通知协议 v2 通过经过认证的本地套接字传递最多三个规范化动作 id 及其原始标签；代理向固定版本的 `terminal-notifier` helper 传入经过校验的 `-action` 与超时参数，并把 stdout 的 `@ACTIONCLICKED` 回调映射回动作 id。超时、关闭与权限错误不返回决定，DSH 继续使用原生审批面板。
+- 安装与修复会在 `~/Applications/DSH Desktop Notify.app` 维护用户可见的授权应用。在 macOS 26 上，helper 从未注册的路径运行时权限被拒绝；把 helper 注册到 `~/Applications` 并在系统设置中允许后，共享其 bundle id 的代际固定副本可以发送通知。因此生命周期控制器把稳定副本与代际固定副本分开维护；它只接管已知的受管内容，绝不覆盖或删除外来、被修改的应用。
+- 把每个固定 helper 与授权应用品牌化为 `DeepSeek Harness`，换入 DSH 桌面图标，并由生命周期控制器临时签名，同时保留 terminal-notifier 的 bundle identifier。更新与修复在替换前备份并校验旧 helper；安装或更新失败后的清理会恢复旧 helper，或删除该事务新建的 helper。
+
+### 行为与兼容性
+
+- 保留 `4.1.0-rc.3` 的代际固定 LaunchAgent helper、认证协议、归属检查与回滚边界。交互请求受 helper 等待预算限制；请求通过认证后，5 秒套接字超时不再截断交互等待。动作结果在子进程关闭后读取，避免 stdout 缓冲丢失已点击的标签。
+- 新启动的 macOS 代理最多等待 60 秒恢复健康。真实首次启动超过原先的一秒等待时间，曾因此错误触发回滚。
+- 在预写日志中持久化授权 helper 的归属与备份，使失败的安装或更新能恢复先前自有 helper，或删除该事务新建的 helper。中断后仍可恢复和重试，并继续拒绝在 DSH 运行中继续操作。
+- Windows 资源路径改用 `path.win32`，使 Windows 路径逻辑及其测试也可在 macOS 上运行。Windows 运行时行为不变。
+- DeepSeek Harness 兼容范围与公开通知配置契约保持 `4.1.0-rc.3` 不变。包与生命周期 CLI 版本为 `4.1.0-rc.4`；正式版本及 npm 发布仍与预览候选分开管理。
+
+### 验证
+
+- macOS 上适用的全部 110 项自动化测试通过：66 项单元测试、12 项 attention 测试与 32 项 macOS 契约测试。26 项 Windows 原生生命周期测试在 macOS 上跳过，本次会话未在 Windows 上重新运行。`index.js`、`client.js`、全部 `lib/*.js`、`assets/macos-notification-agent.mjs` 与 `bin/dsh-notify-lifecycle.js` 语法检查通过。
+- 在真实 macOS 26.7.5（25G450）、x64、Node.js 26.15.1 上，使用打包后的 rc.4 产物与隔离的 DSH profile 验证：打包的 helper 安装到真实 LaunchAgent，状态恢复正常，真实更新安装了品牌化 helper，卸载移除了注册、包与 helper。点击真实审批通知的**拒绝**后返回 `{reason: "action", actionId: "DENY", label: "拒绝"}`；超时探针在 5.4 秒后返回 `{reason: "timeout"}`，修复操作检测到安装健康并跳过。宿主观察到可见通知、权限拒绝以及随后在系统设置中的授权；授权应用的显示名称、图标与临时签名均与打包的 helper 一致。
+
 ## [4.1.0-rc.3] - 2026-12-24
 
 预览候选版：在 `4.1.0-rc.1` / `4.1.0-rc.2` 的预览改动基础上增加对 DeepSeek Harness `0.4.0-alpha.1` 的兼容。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm，取代尚未发布的 `4.1.0-rc.2` 候选版本。

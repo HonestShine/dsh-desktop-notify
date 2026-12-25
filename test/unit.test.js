@@ -92,6 +92,14 @@ test('sanitizeActions keeps protocol-safe action ids', () => {
   assert.equal(actions[0].id, 'allow-once-x-1')
 })
 
+test('sanitizeActions de-duplicates action ids case-insensitively', () => {
+  const actions = sanitizeActions([
+    { id: 'allow', label: 'Allow' },
+    { id: 'ALLOW', label: 'Allow another' },
+  ])
+  assert.deepEqual(actions.map((entry) => entry.id), ['allow', 'ALLOW2'])
+})
+
 test('buildToastXml escapes text and wires protocol actions', () => {
   const xml = buildToastXml({
     title: 'A & B',
@@ -551,9 +559,9 @@ test('platform option builders carry actions, sound, and identity', () => {
 })
 
 test('macOS helpers normalize bundle ids and locate the app bundle', async () => {
-  const app = String.raw`C:\Apps\DeepSeek Harness.app`
+  const app = path.resolve('virtual', 'DeepSeek Harness.app')
   assert.equal(appBundleFromExecPath(path.join(app, 'Contents', 'MacOS', 'DeepSeek Harness')), app)
-  assert.equal(appBundleFromExecPath(String.raw`C:\Apps\DeepSeek Harness\DeepSeek Harness.exe`), null)
+  assert.equal(appBundleFromExecPath(path.join('virtual', 'DeepSeek Harness', 'DeepSeek Harness.exe')), null)
   assert.equal(normalizeBundleId('  com.deepseek.dsh  '), 'com.deepseek.dsh')
   assert.equal(normalizeBundleId('bad id'), '')
 
@@ -576,7 +584,7 @@ test('macOS helpers normalize bundle ids and locate the app bundle', async () =>
 
   const unavailable = await resolveMacBundleId({
     configured: '',
-    execPath: String.raw`C:\Apps\DeepSeek Harness\DeepSeek Harness.exe`,
+    execPath: path.join('virtual', 'DeepSeek Harness', 'DeepSeek Harness.exe'),
     readBundleId: async () => 'com.deepseek.dsh',
   })
   assert.deepEqual(unavailable, { id: '', source: 'unavailable' })

@@ -6,11 +6,15 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2
 const MAX_REQUEST = 64 * 1024
 const MAX_CLOCK_SKEW_MS = 30_000
 const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/u
 const SOUND = /^(?:Bottle|Blow|Basso|Frog|Funk|Glass|Hero|Morse|Ping|Pop|Purr|Sosumi|Submarine|Tink)$/u
+const ACTION_ID = /^[A-Za-z0-9_-]{1,32}$/u
+const MAX_ACTIONS = 3
+const MAX_ACTION_LABEL = 24
+const MAX_ACTION_TIMEOUT_SECONDS = 86_400
 
 function digest(value) { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
 function requestMessage(value) {
@@ -29,6 +33,23 @@ function cleanText(value, max) {
   if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw new Error('invalid-text')
   return value
 }
+function cleanActions(value) {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > MAX_ACTIONS) throw new Error('invalid-actions')
+  const ids = new Set()
+  const labels = new Set()
+  return value.map((action) => {
+    if (action === null || typeof action !== 'object' || Array.isArray(action)) throw new Error('invalid-actions')
+    const { id, label } = action
+    if (typeof id !== 'string' || !ACTION_ID.test(id) || ids.has(id.toLowerCase())) throw new Error('invalid-actions')
+    if (typeof label !== 'string' || label.length === 0 || label.length > MAX_ACTION_LABEL || label.trim() !== label
+      || /[,;\u0000-\u001f\u007f]/u.test(label) || /^[-–—]/u.test(label)) throw new Error('invalid-actions')
+    if (labels.has(label.toLowerCase())) throw new Error('invalid-actions')
+    ids.add(id.toLowerCase())
+    labels.add(label.toLowerCase())
+    return { id, label }
+  })
+}
 function writeAtomic(file, value) {
   const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`
   try { writeFileSync(temp, value, { mode: 0o600, flag: 'wx' }); renameSync(temp, file) }
@@ -41,6 +62,7 @@ export function notificationArgs(payload, binary) {
   if (payload.method === 'notify') {
     const title = cleanText(payload.title, 256)
     const message = cleanText(payload.message, 4096)
+    const actions = cleanActions(payload.actions)
     const args = ['-title', title === '' ? ' ' : title, '-message', message]
     if (payload.group !== undefined) {
       const group = cleanText(payload.group, 128)
@@ -55,6 +77,13 @@ export function notificationArgs(payload, binary) {
       if (typeof payload.activate !== 'string' || !BUNDLE_ID.test(payload.activate)) throw new Error('invalid-bundle')
       args.push('-activate', payload.activate)
     }
+    if (actions.length > 0) {
+      if (payload.group === undefined) throw new Error('invalid-group')
+      const timeoutSeconds = payload.timeoutSeconds
+      if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 5 || timeoutSeconds > MAX_ACTION_TIMEOUT_SECONDS) throw new Error('invalid-timeout')
+      for (const action of actions) args.push('-action', action.label)
+      args.push('-timeout', String(timeoutSeconds))
+    }
     return { executable: binary, args }
   }
   if (payload.method === 'close') {
@@ -65,38 +94,138 @@ export function notificationArgs(payload, binary) {
   throw new Error('unsupported-payload')
 }
 
-function defaultDelivery(binary, maxChildren = 16) {
+/**
+ * Translate terminal-notifier's documented stdout contract into a public
+ * notification outcome. A clicked action title wins over the reserved marker
+ * names, so a user label such as "@TIMEOUT" cannot be misreported as a timeout.
+ */
+export function interactiveOutcome(actions, stdout, code) {
+  if (code === 6) return { reason: 'timeout' }
+  if (code !== 0) return undefined
+  const text = String(stdout ?? '').trim()
+  const action = actions.find((candidate) => candidate.label === text)
+  if (action !== undefined) return { reason: 'action', actionId: action.id, label: action.label }
+  if (text === '@ACTIONCLICKED') return { reason: 'click' }
+  if (text === '@CLOSED') return { reason: 'dismissed' }
+  if (text === '@TIMEOUT') return { reason: 'timeout' }
+  return undefined
+}
+
+function deliveryFailure(stderr) {
+  const text = String(stderr ?? '')
+  if (/notifications? (?:are|is) not allowed|not (?:allowed|authorized)|permission.{0,40}(?:denied|not allowed)|could not request notification permission/iu.test(text)) {
+    return new Error('notifications-not-authorized')
+  }
+  return new Error('delivery-failed')
+}
+
+export function defaultDelivery(binary, maxChildren = 16, spawnProcess = spawn) {
   let active = 0
-  return (payload) => new Promise((resolve, reject) => {
-    if (payload.method === 'clear') { resolve({ cleared: true }); return }
-    let command
-    try { command = notificationArgs(payload, binary) } catch (error) { reject(error); return }
+  const pending = new Map()
+
+  const run = (payload, command, interactive) => new Promise((resolve, reject) => {
+    if (interactive) {
+      const previous = pending.get(payload.group)
+      if (previous !== undefined) previous('dismissed')
+    }
     if (active >= maxChildren) { reject(new Error('delivery-busy')); return }
     active += 1
-    const child = spawn(command.executable, command.args, { shell: false, windowsHide: true, stdio: 'ignore' })
     let settled = false
-    const finish = (error) => {
+    let output = []
+    let errors = []
+    let outputBytes = 0
+    let errorBytes = 0
+    let timer
+    let child
+    let cancel
+    const finish = (error, result) => {
       if (settled) return
       settled = true
       active -= 1
-      if (error) reject(error); else resolve({ sent: true })
+      if (timer !== undefined) clearTimeout(timer)
+      if (interactive && pending.get(payload.group) === cancel) pending.delete(payload.group)
+      if (error) reject(error); else resolve(result)
     }
-    const timer = setTimeout(() => { child.kill(); finish(new Error('delivery-timeout')) }, 10_000)
-    timer.unref()
-    child.once('error', () => finish(new Error('delivery-unavailable')))
-    child.once('exit', (code) => {
-      clearTimeout(timer)
-      child.unref()
-      finish(code === 0 ? undefined : new Error('delivery-failed'))
+    try {
+      child = spawnProcess(command.executable, command.args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch {
+      active -= 1
+      reject(new Error('delivery-unavailable'))
+      return
+    }
+    if (interactive) {
+      cancel = (reason) => {
+        if (settled) return
+        try { child.kill() } catch { /* the helper may already have exited */ }
+        finish(undefined, { sent: true, outcome: { reason } })
+      }
+      pending.set(payload.group, cancel)
+    }
+    child.stdout?.on('data', (chunk) => {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      if (outputBytes + bytes.length > 4096) { try { child.kill() } catch { /* ignore */ }; finish(new Error('delivery-failed')); return }
+      output.push(bytes)
+      outputBytes += bytes.length
     })
+    child.stderr?.on('data', (chunk) => {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      if (errorBytes >= 4096) return
+      const kept = bytes.subarray(0, 4096 - errorBytes)
+      errors.push(kept)
+      errorBytes += kept.length
+    })
+    child.once('error', () => finish(new Error('delivery-unavailable')))
+    // `close` fires after stdout/stderr are drained; `exit` can fire earlier
+    // and lose the action label that interactive delivery relies on.
+    child.once('close', (code) => {
+      // Decode only after draining: a multibyte action label can be split
+      // across pipe chunks, so decoding each chunk separately corrupts it.
+      const outputText = Buffer.concat(output).toString('utf8')
+      const errorText = Buffer.concat(errors).toString('utf8')
+      if (interactive) {
+        const outcome = interactiveOutcome(payload.actions, outputText, code)
+        if (outcome === undefined) finish(deliveryFailure(errorText)); else finish(undefined, { sent: true, outcome })
+        return
+      }
+      finish(code === 0 ? undefined : deliveryFailure(errorText), code === 0 ? { sent: true } : undefined)
+    })
+    const timeoutMs = interactive ? (payload.timeoutSeconds + 10) * 1000 : 10_000
+    timer = setTimeout(() => {
+      try { child.kill() } catch { /* ignore */ }
+      if (interactive) finish(undefined, { sent: true, outcome: { reason: 'timeout' } })
+      else finish(new Error('delivery-timeout'))
+    }, timeoutMs)
+    timer.unref()
   })
+
+  return async (payload) => {
+    if (payload.method === 'clear') {
+      const groups = [...pending.keys()]
+      for (const cancel of [...pending.values()]) cancel('dismissed')
+      for (const group of groups) {
+        try {
+          const remover = spawnProcess(binary, ['-remove', group], { shell: false, windowsHide: true, stdio: 'ignore' })
+          remover?.once?.('error', () => {})
+          remover?.unref?.()
+        } catch { /* clearing is best effort */ }
+      }
+      return { cleared: true }
+    }
+    let command
+    try { command = notificationArgs(payload, binary) } catch (error) { throw error }
+    if ((payload.method === 'notify' || payload.method === 'close') && pending.has(payload.group)) {
+      pending.get(payload.group)('dismissed')
+    }
+    const interactive = payload.method === 'notify' && Array.isArray(payload.actions) && payload.actions.length > 0
+    return await run(payload, command, interactive)
+  }
 }
 
 /**
  * Create an authenticated loopback notification agent. The caller owns the
  * state directory; only one successful start can publish ready.json.
  */
-export async function createNotificationAgent({ secret, generation, stateRoot, binary, deliver, clock = () => Date.now(), replayLimit = 1024 }) {
+export async function createNotificationAgent({ secret, generation, stateRoot, binary, deliver, clock = () => Date.now(), replayLimit = 1024, protocolVersion = PROTOCOL_VERSION }) {
   if (!Buffer.isBuffer(secret) || secret.length !== 32) throw new Error('secret must be 32 bytes')
   if (typeof generation !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/u.test(generation)) throw new Error('invalid-generation')
   const send = deliver ?? defaultDelivery(binary)
@@ -113,6 +242,9 @@ export async function createNotificationAgent({ secret, generation, stateRoot, b
       if (newline < 0) return
       const line = buffer.slice(0, newline)
       buffer = ''
+      // The timeout bounds reading one request line. Interactive delivery can
+      // legitimately wait much longer before the response is available.
+      socket.setTimeout(0)
       void handle(line, socket)
     })
   })
@@ -131,14 +263,14 @@ export async function createNotificationAgent({ secret, generation, stateRoot, b
     let response
     try {
       const now = clock()
-      if (request.v !== PROTOCOL_VERSION || typeof id !== 'string' || id.length > 80 || typeof nonce !== 'string' || nonce.length > 80) throw new Error('invalid-request')
+      if (request.v !== protocolVersion || typeof id !== 'string' || id.length > 80 || typeof nonce !== 'string' || nonce.length > 80) throw new Error('invalid-request')
       if (!Number.isSafeInteger(request.ts) || Math.abs(now - request.ts) > MAX_CLOCK_SKEW_MS) throw new Error('stale-request')
       if (typeof request.method !== 'string' || !same(request.hmac, signature(secret, requestMessage(request)))) throw new Error('unauthorized')
       for (const [key, expires] of replay) if (expires <= now) replay.delete(key)
       if (replay.has(id) || replay.size >= replayLimit) throw new Error('replayed-request')
       replay.set(id, request.ts + MAX_CLOCK_SKEW_MS)
       let result
-      if (request.method === 'ping') result = { service: 'dsh-desktop-notify', protocol: PROTOCOL_VERSION, generation, instance }
+      if (request.method === 'ping') result = { service: 'dsh-desktop-notify', protocol: protocolVersion, generation, instance }
       else if (request.method === 'notify' || request.method === 'close') {
         if (request.payload === null || typeof request.payload !== 'object' || Array.isArray(request.payload)) throw new Error('invalid-payload')
         // The authenticated envelope chooses the operation; payload data can never override it.
@@ -146,9 +278,9 @@ export async function createNotificationAgent({ secret, generation, stateRoot, b
       }
       else if (request.method === 'clear') result = await send({ method: 'clear' })
       else throw new Error('unsupported-method')
-      response = { v: PROTOCOL_VERSION, id, ts: clock(), nonce: request.nonce, ok: true, result }
+      response = { v: protocolVersion, id, ts: clock(), nonce: request.nonce, ok: true, result }
     } catch (error) {
-      response = { v: PROTOCOL_VERSION, id, ts: clock(), nonce: request?.nonce ?? '', ok: false, result: { error: String(error?.message ?? error) } }
+      response = { v: protocolVersion, id, ts: clock(), nonce: request?.nonce ?? '', ok: false, result: { error: String(error?.message ?? error) } }
     }
     response.hmac = signature(secret, responseMessage(response))
     socket.end(`${JSON.stringify(response)}\n`)
@@ -158,7 +290,7 @@ export async function createNotificationAgent({ secret, generation, stateRoot, b
     server.once('error', reject)
     server.listen(0, '127.0.0.1', resolve)
   })
-  const ready = { v: PROTOCOL_VERSION, pid: process.pid, port: server.address().port, instance, generation, startedAt: clock() }
+  const ready = { v: protocolVersion, pid: process.pid, port: server.address().port, instance, generation, startedAt: clock() }
   const runDir = path.join(stateRoot, 'run')
   mkdirSync(runDir, { recursive: true, mode: 0o700 })
   writeAtomic(path.join(runDir, 'ready.json'), JSON.stringify(ready))

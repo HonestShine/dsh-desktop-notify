@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.0-rc.4] - 2026-12-25
+
+Preview release candidate: the first macOS-native adaptation and validation on top of `4.1.0-rc.3`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.
+
+### Added
+
+- Support approval actions in the managed macOS notification path. Notification protocol v2 carries up to three normalized action ids and their original labels over the authenticated local socket; the agent passes validated `-action` and timeout arguments to the pinned `terminal-notifier` helper and maps its `@ACTIONCLICKED` stdout callback back to the action id. Timeout, dismissal and permission errors return no decision, so DSH keeps its native approval panel.
+- Install and repair maintain a user-visible consent bundle at `~/Applications/DSH Desktop Notify.app`. On macOS 26, permission was denied when the bundled helper ran from an unregistered path; after the helper was registered in `~/Applications` and allowed in System Settings, notifications worked from the generation-pinned copies sharing its bundle id. The lifecycle controller therefore maintains this stable copy separately from the pinned generation. It adopts only known managed contents and never overwrites or removes a foreign or modified app.
+- Brand each pinned helper and the consent app as `DeepSeek Harness`, replace its icon with the DSH desktop icon, and ad-hoc sign the result from the lifecycle controller while preserving the terminal-notifier bundle identifier. Updates and repairs back up and verify the previous helper before replacement; failed install/update cleanup restores it or removes a helper newly created by that transaction.
+
+### Behavior and compatibility
+
+- Keep the generation-pinned LaunchAgent helper, authenticated protocol, ownership checks and rollback boundaries from `4.1.0-rc.3`. Interactive requests are limited to the helper's wait budget; a 5-second socket timeout no longer cuts off an interactive wait after its request has been authenticated. Action outcomes are read after the child closes so buffered stdout cannot lose the clicked label.
+- Wait up to 60 seconds for a newly bootstrapped macOS agent to become healthy. Real first launch exceeded the former one-second wait, which incorrectly triggered rollback.
+- Persist consent-helper ownership and backups in the write-ahead journal so a failed install or update restores the previous owned helper or removes a helper created by that transaction. Recovery and retry remain available after an interrupted operation and keep refusing to continue while DSH is running.
+- Use `path.win32` for Windows asset locations so the Windows path logic and its tests also work on macOS. Windows runtime behavior is unchanged.
+- DeepSeek Harness compatibility ranges and public notification config contracts are unchanged from `4.1.0-rc.3`. Package and lifecycle CLI version are `4.1.0-rc.4`; formal releases and npm publication remain separate from preview candidates.
+
+### Verification
+
+- All 110 automated tests applicable on macOS pass: 66 unit tests, 12 attention tests and 32 macOS contract tests. The 26 Windows-native lifecycle tests are skipped on macOS and were not re-run on Windows in this session. Syntax checks pass for `index.js`, `client.js`, all `lib/*.js`, `assets/macos-notification-agent.mjs` and `bin/dsh-notify-lifecycle.js`.
+- Real macOS 26.7.5 (25G450), x64, Node.js 26.15.1 verification used a packed rc.4 artifact and an isolated DSH profile: the packaged helper was installed into a real LaunchAgent, status became healthy, a real update installed the branded helper, and uninstall removed the registration, package and helper. A real approval notification's click on **Reject** returned `{reason: "action", actionId: "DENY", label: "拒绝"}`; the timeout probe returned `{reason: "timeout"}` after 5.4 seconds, and repair detected the healthy installation and skipped. The visible notification, permission denial and subsequent System Settings authorization were observed on the host; the consent app's display name, icon and ad-hoc signature matched the packaged helper.
+
 ## [4.1.0-rc.3] - 2026-12-24
 
 Preview release candidate: adds DeepSeek Harness `0.4.0-alpha.1` compatibility on top of the preview changes in `4.1.0-rc.1`/`4.1.0-rc.2`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm. It supersedes the unpublished `4.1.0-rc.2` candidate.

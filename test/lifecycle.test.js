@@ -1,4 +1,4 @@
-import test from 'node:test'
+import nodeTest from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -14,6 +14,12 @@ import {
 } from '../lib/lifecycle.js'
 import { powershellPath, wscriptPath } from '../lib/winrt-paths.js'
 import { ProtocolCoordinator } from '../lib/protocol.js'
+
+// This entire suite exercises the Windows registry, wscript and PowerShell
+// registration. The native macOS lifecycle has its own cross-platform tests.
+const test = process.platform === 'win32'
+  ? nodeTest
+  : (name, fn) => nodeTest(name, { skip: 'Windows-only lifecycle tests' }, fn)
 
 const PACKAGE_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const PACKAGE_NAME = '@honorshine/dsh-desktop-notify'
