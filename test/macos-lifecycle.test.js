@@ -18,6 +18,7 @@ import {
 } from '../lib/macos-lifecycle.js'
 import { MacServiceClient, ManagedMacNotifier, SERVICE_LABEL, launchAgentPlistPath, macStateRoot } from '../lib/macos-service.js'
 import { digestDirectory, digestPayloadFiles, sha256 } from '../lib/lifecycle-core.js'
+import { LifecycleError } from '../lib/lifecycle.js'
 
 const PACKAGE = '@honorshine/dsh-desktop-notify'
 
@@ -425,6 +426,41 @@ test('macOS lifecycle installs, serves notifications, updates by kickstart, repa
   assert.equal(readdirNames(path.join(h.stateRoot, 'generations')).length, 0)
 })
 
+test('macOS fresh install and update use the installed version when expectedVersion is omitted', async (t) => {
+  const h = await harness(t)
+  const c = h.controller
+  const installed = await c.install('install', { profile: 'work', spec: '1.0.0' })
+  assert.equal(installed.version, '1.0.0')
+  assert.equal((await c.status()).service.version, '1.0.0')
+  const updated = await c.install('update', { profile: 'work', spec: '2.0.0' })
+  assert.equal(updated.version, '2.0.0')
+  assert.equal((await c.status()).service.version, '2.0.0')
+  const manifest = JSON.parse(readFileSync(path.join(h.stateRoot, 'generations', updated.generation, 'manifest.json'), 'utf8'))
+  assert.equal(manifest.version, '2.0.0')
+})
+
+test('macOS expectedVersion mismatch rolls back fresh install or update', async (t) => {
+  const h = await harness(t)
+  const c = h.controller
+  const packageDir = path.join(h.root, 'dsh-home', 'profiles', 'work', 'node_modules', ...PACKAGE.split('/'))
+  await assert.rejects(
+    c.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '3.0.0' }),
+    (error) => error.code === 'wrong-installed-version' && error.detail.rollback.ok,
+  )
+  assert.equal(existsSync(packageDir), false)
+  assert.equal((await c.status()).service.state, 'absent')
+  assert.equal(existsSync(launchAgentPlistPath(h.env)), false)
+
+  await c.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  await assert.rejects(
+    c.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '1.0.0' }),
+    (error) => error.code === 'wrong-installed-version' && error.detail.rollback.ok,
+  )
+  const restored = await c.status()
+  assert.equal(restored.ok, true)
+  assert.equal(restored.service.version, '1.0.0')
+})
+
 test('macOS lifecycle keeps polling through a Gatekeeper-delayed first launch', async (t) => {
   const h = await harness(t, { useDefaultHealth: true })
   h.controller.sleep = async () => {}
@@ -675,6 +711,28 @@ test('recover refuses an active journal while DSH is running and leaves it untou
   assert.equal(existsSync(generationDir), false)
 })
 
+test('macOS lifecycle errors use the same error class as the CLI', async (t) => {
+  const h = await harness(t)
+  h.controller.isHostRunning = async () => true
+  await assert.rejects(
+    h.controller.repair({ profile: 'work' }),
+    (error) => error instanceof LifecycleError && error.code === 'host-running',
+  )
+})
+
+test('macOS host detection refuses to run when process inspection fails', async (t) => {
+  const h = await harness(t)
+  const controller = new MacLifecycleController({
+    env: h.env, stateRoot: h.stateRoot, plistPath: launchAgentPlistPath(h.env), runner: h.launchd.run,
+    commandRunner: async () => { throw new Error('spawn EPERM') },
+    dsh: h.dsh, preparePayload: h.preparePayload, healthAttempts: 1, healthDelayMs: 0, retryDelayMs: 0,
+  })
+  await assert.rejects(
+    controller.repair({ profile: 'work' }),
+    (error) => error instanceof LifecycleError && error.code === 'host-running',
+  )
+})
+
 test('macOS rollback preserves a foreign plist that appears before registration restoration', async (t) => {
   const h = await harness(t)
   packageAt(h.root, 'work', '1.0.0')
@@ -913,6 +971,34 @@ test('macOS lifecycle registers the consent helper and unregisters helpers befor
   for (const app of [helper, firstGeneration, path.join(h.stateRoot, 'generations', installed.generation, 'terminal-notifier.app')]) {
     assert.equal(lifecycle.some(({ args, exists }) => args[0] === '-u' && args[1] === app && exists), true, app)
   }
+})
+
+test('completed recovery and repair finish inactive LaunchServices cleanup', async (t) => {
+  const h = await harness(t)
+  const c = h.controller
+  const first = await c.install('install', { profile: 'work', spec: '1.0.0', expectedVersion: '1.0.0' })
+  const updated = await c.install('update', { profile: 'work', spec: '2.0.0', expectedVersion: '2.0.0' })
+  const firstHelper = path.join(h.stateRoot, 'generations', first.generation, 'terminal-notifier.app')
+  const activeHelper = path.join(h.stateRoot, 'generations', updated.generation, 'terminal-notifier.app')
+  const isUnregister = (generationHelper) => (args) => args[0] === '-u' && args[1] === generationHelper
+
+  // Simulate a crash after the update committed: the normal cleanup never ran.
+  h.launchServicesCalls.length = 0
+  const recovered = await c.recover()
+  assert.equal(recovered.reason, 'already-terminal')
+  assert.equal(h.launchServicesCalls.some(isUnregister(firstHelper)), true)
+  assert.equal(h.launchServicesCalls.some(isUnregister(activeHelper)), false)
+
+  h.launchServicesCalls.length = 0
+  assert.equal((await c.repair({ profile: 'work' })).skipped, true)
+  assert.equal(h.launchServicesCalls.some(isUnregister(firstHelper)), true)
+  assert.equal(h.launchServicesCalls.some(isUnregister(activeHelper)), false)
+
+  // Healthy repair completed without storing activeGeneration in its journal.
+  h.launchServicesCalls.length = 0
+  assert.equal((await c.recover()).reason, 'already-terminal')
+  assert.equal(h.launchServicesCalls.some(isUnregister(firstHelper)), true)
+  assert.equal(h.launchServicesCalls.some(isUnregister(activeHelper)), false)
 })
 
 test('a failed update restores the previous notification helper after replacement', async (t) => {

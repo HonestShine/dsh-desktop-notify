@@ -7,6 +7,22 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.0-rc.6] - 2026-12-25
+
+预览候选版：在 `4.1.0-rc.5` 基础上修正 macOS 生命周期入口、回滚与清理。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。
+
+### 修复
+
+- `install` 与 `update` 可省略 `--expected-version`。提供该参数时仍严格校验，版本不符则回滚；省略时控制器以 `dsh plugin add` 安装后包报告的版本准备 payload，不再因此拒绝首次安装，也不会在更新时错误地拿旧版本比较。
+- Windows 与 macOS 生命周期控制器共用同一个 `LifecycleError` 类，CLI 因此能返回 `host-running`、`version-missing`、`wrong-installed-version` 等具体错误码，不再折叠为 `unexpected-error`。`/bin/ps` 宿主探测失败时改为按宿主仍在运行处理并失败关闭，不再冒泡为意外错误。
+- 成功修复以及从已达 `completed` 提交点的事务恢复后，都会补齐 LaunchServices 清理。安装与更新原先已注销非活动代际 helper，现在修复与已完成恢复也会执行；未到提交点的事务仍按原规则回滚，被中断的卸载仍按原恢复规则完成。
+
+### 验证
+
+- macOS 上适用的全部 119 项自动化测试通过：66 项单元测试、12 项 attention 测试与 41 项 macOS 契约测试。26 项 Windows 原生生命周期测试在 macOS 上跳过，本次会话未在 Windows 上重新运行。语法检查与 `git diff --check` 通过。
+- 在 macOS 26.7.5（25G450）、x64、Node.js 26.15.1 上，使用打包的 rc.6 产物、真实每用户 LaunchAgent、真实 `launchctl`、真实 LaunchServices 注册与实际通知，在隔离的 `HOME`/`DSH_HOME` 状态中重新运行生命周期矩阵：携带及省略 expected version 的安装、状态查询、更新、健康修复、bootout 后及删除 plist 后的修复、错误版本回滚、加载中与已停止状态卸载、终止态恢复、重装以及再次卸载。安装、更新、两次修复与回滚后均成功投递通知。最终卸载后，LaunchAgent/plist、授权应用、代际 helper 与自有 LaunchServices 路径均不存在。隔离用例期间曾临时停用日常 rc.5 LaunchAgent，用例结束后已恢复且保持健康、内容未变。
+- 通过 `SIGKILL` 真实中断 update：在 `registration-confirmed` 后终止会回滚到原代与原包；在 `completed` 提交点后终止的恢复只注销旧 helper，不回滚提交。日常 profile 上 CLI 的 `status` 与终止态 `recover` 成功；Desktop 运行期间所有会修改状态的 CLI 子命令均以 `host-running` 拒绝且不作更改。会修改生命周期的方法通过公开控制器执行，因为该保护在 Desktop 宿主运行时正确阻止了 CLI 直接调用它们。
+
 ## [4.1.0-rc.5] - 2026-12-25
 
 预览候选版：在 `4.1.0-rc.4` 基础上修复 macOS 通知身份与清理问题。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。

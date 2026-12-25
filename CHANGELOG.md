@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.0-rc.6] - 2026-12-25
+
+Preview release candidate: macOS lifecycle entrypoint, rollback and cleanup corrections on top of `4.1.0-rc.5`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.
+
+### Fixed
+
+- Allow `install` and `update` to omit `--expected-version`. When supplied, the explicit version is still enforced and a mismatch rolls back. Otherwise the controller prepares the payload from the version reported by the package installed by `dsh plugin add` instead of rejecting a first install or comparing against the previous version on update.
+- Share the same `LifecycleError` class between the Windows and macOS lifecycle controllers so the CLI reports specific error codes such as `host-running`, `version-missing` and `wrong-installed-version` instead of collapsing them to `unexpected-error`. A failed `/bin/ps` host probe now fails closed as host-running rather than escaping as an unexpected error.
+- Finish LaunchServices cleanup after a successful repair and after recovery of a transaction that had already reached its `completed` commit point. Install and update already unregistered inactive generation helpers; repair and completed recovery now do the same. A transaction interrupted before commit still rolls back, and an interrupted uninstall still completes under its original recovery rules.
+
+### Verification
+
+- All 119 automated tests applicable on macOS pass: 66 unit tests, 12 attention tests and 41 macOS contract tests. The 26 Windows-native lifecycle tests are skipped on macOS and were not re-run on Windows in this session. Syntax checks and `git diff --check` pass.
+- Re-ran the lifecycle matrix on macOS 26.7.5 (25G450), x64, Node.js 26.15.1 using the packed rc.6 artifact, a real per-user LaunchAgent, real `launchctl`, real LaunchServices registrations and actual notifications with isolated `HOME`/`DSH_HOME` state. The matrix covered install with and without an explicit expected version, status, update, healthy repair, repair after bootout and after plist removal, wrong-version rollback, uninstall while loaded and while stopped, terminal recovery, reinstall and another uninstall. Notifications delivered after install, update, both repairs and rollback. After final uninstall, the LaunchAgent/plist, consent app, generation helpers and owned LaunchServices paths were absent. The daily rc.5 LaunchAgent was temporarily stopped during isolated cases and restored healthy and unchanged afterwards.
+- Exercised real interruption with `SIGKILL` during update: a kill after `registration-confirmed` rolled back to the original generation and package, while a kill after the `completed` commit point was recovered by unregistering the old helper without rolling back. The CLI `status` and terminal `recover` paths succeeded on the daily profile; while Desktop was running, every mutating CLI verb refused with `host-running` and made no change. The mutating lifecycle methods were exercised through the public controller because that guard correctly blocks them while the Desktop host is active.
+
 ## [4.1.0-rc.5] - 2026-12-25
 
 Preview release candidate: macOS notification identity and cleanup fix on top of `4.1.0-rc.4`. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.
