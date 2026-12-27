@@ -7,6 +7,26 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.1] - 2026-12-27
+
+正式版本：合并 `4.1.1` 预览系列（`4.1.1-rc.1` 与 `4.1.1-rc.2`）的全部变更。已发布到 GitHub Releases 与 npm：`@honorshine/dsh-desktop-notify@4.1.1`。
+
+### 兼容性
+
+- 已针对 DeepSeek Harness `0.4.0-rc.1`（2026-12-26）的 Windows 目标完成适配。与 `0.4.0-alpha.1` 相比，插件相关的 `approval/request` 及结果词表、`user-questions/request`、`agent/status|error|disposed`、`session/event`、`sessionTitle.get`、`typertGateway.hasLiveClient`、web-server 路由准入、`configForms` 与 `settings.section` 契约均未变化，因此无需修改 Windows 运行时代码。
+- `0.4.0-rc.1` 中不涉及插件集成的上游变化包括：以 `agent/request-finish` 取代 `agent/request-error`、重构 Agent/SubAgent 生命周期、迁移仅类型导入，以及移除 `AgentLoop.create`。宿主要求保持 `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`；peer 范围已覆盖 `0.4.0-rc.1` 的 Cordis `4.3.0`、Schemastery `3.21.0` 与 Node `^24.22.3 || >=26.13.1`。支持平台仍仅为 Windows 与 macOS（不支持 Linux；DSH Web 不是目标）。
+
+### 修复
+
+- 将 Cordis 当前 profile 名称 `ctx.get('profileContext')?.name` 传给 macOS 托管通知器。此前只有导出 `DSH_PROFILE` 时设置页的 **修复通知按钮协议** 才能找到正确 profile，否则回退到 `desktop`；`dsh web` 可以在未导出该变量的情况下运行 `web` profile，导致插件已安装并加载时修复仍报 `not-installed`。环境变量 `DSH_PROFILE` 与 `desktop` 继续作为回退。新增构造真实服务并使用 `web` profile 上下文的回归测试。
+
+### 验证
+
+- 语法检查通过。在 Windows 上适用的自动化测试全部通过：67 项单元测试（1 项跳过）、13 项 attention 测试（1 项跳过）、43 项 macOS 契约测试（1 项跳过）与 26 项原生 Windows 生命周期测试；共 3 项平台相关测试跳过。
+- 2026-12-27 的 Windows 真机测试：实际 WinRT toast 传输成功显示了一条测试通知，标题栏显示 **DeepSeek Harness**。原生 Windows 生命周期测试覆盖协议注册、按钮回传与卸载。
+- `4.1.1-rc.2` 记录的 macOS 验证：插件可在官方 npm 分发的 DSH `0.4.0-rc.1` 宿主（macOS 26.7.5 / x64）中加载；状态路由报告托管 LaunchAgent 健康，已安装 helper 可接收测试通知；在未设置 `DSH_PROFILE` 的隔离 `web` profile 中，`POST /desktop-notify/repair-macos` 返回 HTTP 200；123 项适用测试通过。当时无法取得可验证的 macOS x64 DSH `0.4.0-rc.1` 桌面应用包，因此运行时验证使用官方 npm 分发的后端。
+- 生成的 `honorshine-dsh-desktop-notify-4.1.1.tgz` 与 `v4.1.1` 标签内容一致。已发布到 GitHub Releases 与 npm。
+
 ## [4.1.1-rc.2] - 2026-12-27
 
 预览候选版：在 `4.1.1-rc.1` 基础上补充 macOS 对 DeepSeek Harness `0.4.0-rc.1` 的兼容验证，并修复按当前 profile 执行的设置页修复。此预发布版本仅通过 GitHub Releases 分发，不发布到 npm。

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.1] - 2026-12-27
+
+Stable release: consolidates the `4.1.1` preview line (`4.1.1-rc.1` and `4.1.1-rc.2`). Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.1.1`.
+
+### Compatibility
+
+- Adapted to DeepSeek Harness `0.4.0-rc.1` (2026-12-26) on Windows. The plugin-facing `approval/request` and outcome vocabulary, `user-questions/request`, `agent/status|error|disposed`, `session/event`, `sessionTitle.get`, `typertGateway.hasLiveClient`, web-server route admission, `configForms` and `settings.section` contracts are unchanged versus `0.4.0-alpha.1`; no Windows runtime code changes were required.
+- Upstream `0.4.0-rc.1` changes that do not alter the plugin integration include replacing `agent/request-error` with `agent/request-finish`, the Agent/SubAgent refactor, type-only import moves, and `AgentLoop.create` removal. Host requirement remains `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`; peer ranges already cover `0.4.0-rc.1`'s Cordis `4.3.0`, Schemastery `3.21.0` and Node `^24.22.3 || >=26.13.1`. Supported platforms remain Windows and macOS only (Linux is unsupported; DSH Web is not a target).
+
+### Fixed
+
+- Send the active DSH profile from `ctx.get('profileContext')?.name` to the managed macOS notifier. The in-app **Repair action protocol** flow previously fell back to `desktop` unless `DSH_PROFILE` was exported; `dsh web` can run the `web` profile without exporting it, so repair could fail with `not-installed`. `DSH_PROFILE` and then `desktop` remain as fallbacks. Added a regression test constructing the real service with a `web` profile context.
+
+### Verification
+
+- Syntax checks pass. On Windows, all applicable automated tests pass: 67 unit tests (1 skipped), 13 attention tests (1 skipped), 43 macOS contract tests (1 skipped) and 26 native Windows lifecycle tests; 3 platform-specific tests are skipped.
+- Real-machine Windows check on 2026-12-27: the actual WinRT toast transport displayed a test notification with the **DeepSeek Harness** header. The native Windows lifecycle suite exercises protocol registration, action callbacks and uninstall.
+- macOS validation recorded for `4.1.1-rc.2`: the plugin loads in the official npm-distributed DSH `0.4.0-rc.1` host on macOS 26.7.5 (x64); the status route reported a healthy managed LaunchAgent, the installed helper accepted a test notification, and `POST /desktop-notify/repair-macos` returned HTTP 200 in an isolated `web` profile without `DSH_PROFILE`. The 123 applicable tests passed. A packaged macOS x64 DSH `0.4.0-rc.1` desktop app was not available, so runtime validation used the npm-distributed backend.
+- The generated `honorshine-dsh-desktop-notify-4.1.1.tgz` matches the `v4.1.1` tag content. Published to GitHub Releases and npm.
+
 ## [4.1.1-rc.2] - 2026-12-27
 
 Preview release candidate: macOS compatibility validation and an active-profile repair fix for DeepSeek Harness `0.4.0-rc.1`, on top of `4.1.1-rc.1`. This prerelease is distributed through GitHub Releases only and is not published to npm.
