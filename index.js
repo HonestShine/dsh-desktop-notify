@@ -80,6 +80,7 @@ export default class DesktopNotifyService extends Service {
         ? new ManagedMacNotifier({
             config: this.config,
             logger: (message) => this.log(message, 'warn'),
+            profile: ctx.get('profileContext')?.name || process.env.DSH_PROFILE || 'desktop',
           })
         : new Notifier({
           platform: process.platform,

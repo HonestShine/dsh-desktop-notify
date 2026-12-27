@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
+import { MacLifecycleController } from '../lib/macos-lifecycle.js'
 
 // The plugin's Cordis and schema packages are provided by DSH at runtime and
 // are not installed in this checkout. Load the real service with only those
@@ -37,7 +38,7 @@ function setPlatform(platform) {
   Object.defineProperty(process, 'platform', { ...originalPlatform, value: platform })
 }
 
-function harness(platform, config = {}) {
+function harness(platform, config = {}, { profileContext } = {}) {
   setPlatform(platform)
   const handlers = new Map()
   const calls = { attention: [], sound: [], toasts: [], updates: [], next: 0, notes: [] }
@@ -55,10 +56,12 @@ function harness(platform, config = {}) {
     inject() {},
     get(service) {
       if (service === 'typertGateway') return { hasLiveClient: () => true }
+      if (service === 'profileContext') return profileContext
       return undefined
     },
   }
   const service = new DesktopNotifyService(ctx, config)
+  const originalNotifier = service.notifier
   if (service.warmupTimer !== undefined) clearTimeout(service.warmupTimer)
   service.sound = {
     play: async (sound, options) => {
@@ -96,6 +99,7 @@ function harness(platform, config = {}) {
   }
   return {
     service,
+    originalNotifier,
     calls,
     handlers,
     next,
@@ -390,5 +394,29 @@ test('the cue remains throttled per burst and plugins off never install listener
     assert.equal(off.handlers.get('user-questions/request'), undefined)
   } finally {
     off.close()
+  }
+})
+
+test('macOS repair resolves the active DSH profile from profileContext', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  const originalRepair = MacLifecycleController.prototype.repair
+  const repairs = []
+  MacLifecycleController.prototype.repair = async function (options) {
+    repairs.push(options)
+    return { ok: true }
+  }
+  try {
+    const h = harness('darwin', {}, { profileContext: { name: 'web' } })
+    try {
+      assert.deepEqual(await h.originalNotifier.repairProtocol(), { ok: true })
+    } finally {
+      h.close()
+    }
+    assert.equal(repairs.length, 1)
+    assert.equal(repairs[0].profile, 'web')
+    assert.equal(repairs[0].allowWhileRunning, true)
+  } finally {
+    MacLifecycleController.prototype.repair = originalRepair
   }
 })
