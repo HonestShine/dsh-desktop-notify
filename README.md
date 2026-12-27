@@ -47,10 +47,11 @@ The DeepSeek Harness desktop app ships Windows and macOS installers; this plugin
 
 ## DSH compatibility
 
-DSH currently ships prereleases (`0.2.x-rc.x`, `0.3.0-rc.x`, `0.4.0-alpha.x`); this plugin was audited and adapted against **0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1**, covering the intermediate RCs of 0.2.0/0.2.1/0.2.2 (including 0.2.2-rc.1, rc.2, rc.3 and rc.4).
+DSH currently ships prereleases (`0.2.x-rc.x`, `0.3.0-rc.x`, `0.4.0-alpha.x`, `0.4.0-rc.x`); this plugin was audited and adapted against **0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1 / 0.4.0-rc.1**, covering the intermediate RCs of 0.2.0/0.2.1/0.2.2 (including 0.2.2-rc.1, rc.2, rc.3 and rc.4).
 
 | DSH | Settings nav icon | Config form | Notifications/approvals |
 |---|---|---|---|
+| 0.4.0-rc.1 | native `settings.section.icon` | `configForms` + `volatile` fields | Windows scope audited; plugin-facing event, approval/question, settings and route contracts unchanged vs 0.4.0-alpha.1; `agent/request-finish`, Agent/SubAgent refactor and Cordis 4.3.0 / Schemastery 3.21.0 compatible |
 | 0.4.0-alpha.1 | native `settings.section.icon` | `configForms` + `volatile` fields | same as rc.5; plugin-facing event, approval/question, settings and route contracts unchanged; Cordis object-only listener options and colon service keys compatible; workflow tools removed upstream |
 | 0.3.0-rc.5 | native `settings.section.icon` | `configForms` + `volatile` fields | same as rc.4; pwsh tool optional `description` handling and terminal-card timeout/background display changes only |
 | 0.3.0-rc.4 | native `settings.section.icon` | `configForms` + `volatile` fields | same as rc.3; Bash tool optional `description` handling and terminal-card display changes only |
@@ -63,9 +64,9 @@ DSH currently ships prereleases (`0.2.x-rc.x`, `0.3.0-rc.x`, `0.4.0-alpha.x`); t
 
 Adaptation notes:
 
-- Peer ranges are `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0` and `@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`, covering cordis `~4.0.4` / schemastery `~3.18.4` in 0.2.0, cordis `~4.1.0` / schemastery `~3.19.0` in 0.2.2, cordis 4.2.0 / schemastery 3.20.0 in 0.3.0-rc.1 and 0.3.0-rc.2, cordis 4.2.1 / schemastery 3.20.1 in 0.3.0-rc.3, 0.3.0-rc.4 and 0.3.0-rc.5, and the 0.4.0-alpha.1 vendored prereleases cordis 4.2.2-alpha.3 / schemastery 3.20.2-alpha.3.
+- Peer ranges are `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0` and `@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`, covering cordis `~4.0.4` / schemastery `~3.18.4` in 0.2.0, cordis `~4.1.0` / schemastery `~3.19.0` in 0.2.2, cordis 4.2.0 / schemastery 3.20.0 in 0.3.0-rc.1 and 0.3.0-rc.2, cordis 4.2.1 / schemastery 3.20.1 in 0.3.0-rc.3, 0.3.0-rc.4 and 0.3.0-rc.5, the 0.4.0-alpha.1 vendored prereleases cordis 4.2.2-alpha.3 / schemastery 3.20.2-alpha.3, and the 0.4.0-rc.1 vendored cordis 4.3.0 / schemastery 3.21.0.
 - Host requirement is declared in `package.json` as `engines.dsh: >=0.2.0-rc.2 <0.5.0-0` (top-level `engines.dsh` wins over `dsh.engines.dsh`); the plugin market reads it and shows the DSH range on the plugin card.
-- `approval/request` and its result vocabulary, `user-questions/request`, `agent/status|error|disposed`, `sessionTitle.get`, `connection.requestRejection` (0.2.x) / web-server route `auth` with `connection.admit` (0.3.0), `typertGateway.hasLiveClient`, `configForms.get/mutate/whileServed`, `settings.section` and volatile form filtering were checked against the 0.2.2, 0.3.0 and 0.4.0 lines (including 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5 and 0.4.0-alpha.1).
+- `approval/request` and its result vocabulary, `user-questions/request`, `agent/status|error|disposed`, `sessionTitle.get`, `connection.requestRejection` (0.2.x) / web-server route `auth` with `connection.admit` (0.3.0), `typertGateway.hasLiveClient`, `configForms.get/mutate/whileServed`, `settings.section` and volatile form filtering were checked against the 0.2.2, 0.3.0 and 0.4.0 lines (including 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5, 0.4.0-alpha.1 and 0.4.0-rc.1).
 - 0.3.0-rc.1 removes `connection.requestRejection`; HTTP routes now declare their admission rule (`auth: 'required'`) and the Host enforces it. The plugin keeps the legacy connection guard when it exists and otherwise relies on the route rule, so both lines keep working.
 - 0.3.0-rc.1 adds `wait` to `user-questions/request`, the `intent` presentation hint (`plan-review` / `approval`) and `displayReason` on approvals; all changes are additive, so notification copy and the `allowed-once` / `rejected` outcomes are unchanged.
 - 0.2.2-rc.2/rc.3 changed only backward-compatible surface: the `settings.section` context's `openSettings` accepts an optional `sectionId`, `ui-approval` slots gained an optional `warning` field, and user-questions now permits historical ordinary forks to ask; no approval/question event or result vocabulary changed.
@@ -74,6 +75,7 @@ Adaptation notes:
 - 0.3.0-rc.4 is a 4-commit increment; 462 paths changed in the full tag-to-tag diff, almost all package.json version bumps, with only 12 non-package.json files (Bash tool optional `description` handling and terminal-card display changes). Plugin-facing event, approval/question request, settings and route contracts are unchanged versus rc.3, so no runtime code change was required. cordis 4.2.1 / schemastery 3.20.1 are unchanged from rc.3.
 - 0.3.0-rc.5 is a 7-commit increment; the full tag-to-tag diff has 999 changed paths (almost all package.json version bumps), with source changes limited to the pwsh tool accepting an omitted description and terminal-card display for commands moved to a background job, plus tests, READMEs and snapshots. Plugin-facing event, approval/question request, settings and route contracts are unchanged versus rc.4, so no runtime code change was required. cordis 4.2.1 / schemastery 3.20.1 are unchanged from rc.4.
 - 0.4.0-alpha.1 is an 844-commit increment; plugin-facing event, approval/question request, settings and route contracts are unchanged versus 0.3.0-rc.5, so no runtime code change was required. Upstream removes workflow tools, accepts only `EventOptions` objects for `ctx.on`/`ctx.once` and migrates associated service keys to `:`; the plugin already uses option objects and no dotted associated keys. 0.4.0-alpha.1 vendors cordis 4.2.2-alpha.3 / schemastery 3.20.2-alpha.3 (covered by the widened peer ranges) and requires Node `^24.22.3 || >=26.13.1`, which the plugin's existing Node range covers.
+- 0.4.0-rc.1 was audited for the Windows target; plugin-facing event, approval/question request, settings and route contracts are unchanged versus 0.4.0-alpha.1, so no Windows runtime code change was required. Upstream replaces `agent/request-error` with `agent/request-finish`, refactors the Agent/SubAgent lifecycle, removes `AgentLoop.create` (replaced by `ctx.agents.create`), moves type-only imports, and ships Cordis 4.3.0 / Schemastery 3.21.0 (covered by the existing peer ranges); 0.4.0-rc.1 requires Node `^24.22.3 || >=26.13.1`, also covered by the plugin's Node range. macOS was not re-verified in this preview.
 - 0.2.2-rc.4 is a bug-fix release (unexpected model responses, LiveShare desktop share creation); every plugin-facing file audited unchanged versus rc.3, so no code change was required.
 - 0.2.2-rc.5 is an improvement release (DeepSeek models use server-side search with no per-search charge); every plugin-facing file audited unchanged versus rc.4, so no code change was required.
 - `displayReason` is a localized `{ en, zh, ... }` object in 0.2.x (not a string); the plugin picks the value for the current UI language.
@@ -122,7 +124,7 @@ No local clone required, one command:
 dsh plugin --profile web add github:HonestShine/dsh-desktop-notify
 ```
 
-- To pin a release: `dsh plugin --profile web add github:HonestShine/dsh-desktop-notify#v4.1.0`
+- To pin a release: `dsh plugin --profile web add github:HonestShine/dsh-desktop-notify#v4.1.1-rc.1` (stable: `#v4.1.0`)
 - pnpm records the dependency as `github:HonestShine/dsh-desktop-notify#<commit sha>`; `dsh plugin` automatically adds packages that declare `dsh.bundle` to the profile's `dsh.profile.bundles`, so `cordis.patch.yml` does not need manual edits.
 - The plugin has no build scripts; pnpm's `prepare` only installs dependencies (`node-notifier`), so the `allowBuilds` prompt normally does not appear.
 - Requires Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (the `node-notifier@12` engine requirement, declared under `engines` in `package.json`).
@@ -144,7 +146,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ```powershell
 # Run from an extracted checkout; the command is also installed as dsh-notify-lifecycle.
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.0.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.1-rc.1.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```

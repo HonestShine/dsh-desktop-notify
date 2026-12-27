@@ -47,10 +47,11 @@ DeepSeek Harness 桌面端仅提供 Windows 与 macOS 安装包，本插件只�
 
 ## DSH 兼容性
 
-DSH 目前以预发布形式发布（`0.2.x-rc.x`、`0.3.0-rc.x`、`0.4.0-alpha.x`）；本插件按 **0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1** 审计并适配，覆盖 0.2.0/0.2.1/0.2.2 各中间 RC（含 0.2.2-rc.1 / rc.2 / rc.3 / rc.4）。
+DSH 目前以预发布形式发布（`0.2.x-rc.x`、`0.3.0-rc.x`、`0.4.0-alpha.x`、`0.4.0-rc.x`）；本插件按 **0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1 / 0.4.0-rc.1** 审计并适配，覆盖 0.2.0/0.2.1/0.2.2 各中间 RC（含 0.2.2-rc.1 / rc.2 / rc.3 / rc.4）。
 
 | DSH | 设置导航图标 | 配置表单 | 通知/审批 |
 |---|---|---|---|
+| 0.4.0-rc.1 | 原生 `settings.section.icon` | `configForms` + `volatile` 字段 | 已审计 Windows 范围；与 0.4.0-alpha.1 相比插件相关的事件、审批/提问、设置与路由契约不变；兼容 `agent/request-finish`、Agent/SubAgent 重构以及 Cordis 4.3.0 / Schemastery 3.21.0 |
 | 0.4.0-alpha.1 | 原生 `settings.section.icon` | `configForms` + `volatile` 字段 | 与 rc.5 一致；插件相关的事件、审批/提问、设置与路由契约不变；兼容 Cordis 仅接受选项对象与冒号服务键的变更；上游移除工作流工具 |
 | 0.3.0-rc.5 | 原生 `settings.section.icon` | `configForms` + `volatile` 字段 | 与 rc.4 一致；仅 pwsh 工具可选 `description` 处理与终端卡片超时转后台展示变化 |
 | 0.3.0-rc.4 | 原生 `settings.section.icon` | `configForms` + `volatile` 字段 | 与 rc.3 一致；仅 Bash 工具可选 `description` 处理与终端卡片展示变化 |
@@ -63,9 +64,9 @@ DSH 目前以预发布形式发布（`0.2.x-rc.x`、`0.3.0-rc.x`、`0.4.0-alpha.
 
 适配要点：
 
-- peer 范围为 `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0`、`@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`，兼容 0.2.0 的 cordis `~4.0.4` / schemastery `~3.18.4`、0.2.2 的 cordis `~4.1.0` / schemastery `~3.19.0`、0.3.0-rc.1 / rc.2 的 cordis 4.2.0 / schemastery 3.20.0、0.3.0-rc.3 / rc.4 / rc.5 的 cordis 4.2.1 / schemastery 3.20.1，以及 0.4.0-alpha.1 随附的预发布 cordis 4.2.2-alpha.3 / schemastery 3.20.2-alpha.3。
+- peer 范围为 `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0`、`@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`，兼容 0.2.0 的 cordis `~4.0.4` / schemastery `~3.18.4`、0.2.2 的 cordis `~4.1.0` / schemastery `~3.19.0`、0.3.0-rc.1 / rc.2 的 cordis 4.2.0 / schemastery 3.20.0、0.3.0-rc.3 / rc.4 / rc.5 的 cordis 4.2.1 / schemastery 3.20.1、0.4.0-alpha.1 随附的预发布 cordis 4.2.2-alpha.3 / schemastery 3.20.2-alpha.3，以及 0.4.0-rc.1 随附的 cordis 4.3.0 / schemastery 3.21.0。
 - 宿主版本要求通过 `package.json` 的 `engines.dsh: >=0.2.0-rc.2 <0.5.0-0` 声明（顶层优先于 `dsh.engines.dsh`），插件市场据此显示 DSH 版本要求。
-- 已按 0.2.2、0.3.0 与 0.4.0 版本线核对其插件相关接口：`approval/request` 与结果词表、`user-questions/request`、`agent/status|error|disposed`、`sessionTitle.get`、`connection.requestRejection`（0.2.x）/ web-server 路由 `auth` 与 `connection.admit`（0.3.0）、`typertGateway.hasLiveClient`、`configForms.get/mutate/whileServed`、`settings.section` 与 volatile 表单过滤（含 0.3.0-rc.2、0.3.0-rc.3、0.3.0-rc.4、0.3.0-rc.5 与 0.4.0-alpha.1）。
+- 已按 0.2.2、0.3.0 与 0.4.0 版本线核对其插件相关接口：`approval/request` 与结果词表、`user-questions/request`、`agent/status|error|disposed`、`sessionTitle.get`、`connection.requestRejection`（0.2.x）/ web-server 路由 `auth` 与 `connection.admit`（0.3.0）、`typertGateway.hasLiveClient`、`configForms.get/mutate/whileServed`、`settings.section` 与 volatile 表单过滤（含 0.3.0-rc.2、0.3.0-rc.3、0.3.0-rc.4、0.3.0-rc.5、0.4.0-alpha.1 与 0.4.0-rc.1）。
 - 0.3.0-rc.1 移除了 `connection.requestRejection`，HTTP 路由改为声明 `auth: 'required'` 并由宿主执行准入检查；插件在旧接口存在时保留旧校验，否则交给路由规则，因此两条版本线都能工作。
 - 0.3.0-rc.1 给 `user-questions/request` 增加 `wait`、给提问增加 `intent`（`plan-review` / `approval`）展示提示、给审批增加 `displayReason`；均为增量变化，通知文案与 `allowed-once` / `rejected` 结果词表不变。
 - 0.2.2-rc.2/rc.3 仅有向后兼容变化：`settings.section` 上下文的 `openSettings` 增加可选 `sectionId`、`ui-approval` 插槽增加可选 `warning` 字段、user-questions 放宽历史普通 fork 提问；approval/question 事件与结果词表未变。
@@ -74,6 +75,7 @@ DSH 目前以预发布形式发布（`0.2.x-rc.x`、`0.3.0-rc.x`、`0.4.0-alpha.
 - 0.3.0-rc.4 为 4 个提交的增量版本；完整 tag 对比共 462 个变更路径，绝大多数是 package.json 版本号，非 package.json 仅 12 个（Bash 工具可选 `description` 处理与终端卡片展示变化）。插件相关的事件、审批/提问请求、设置与路由契约与 rc.3 一致，无需改运行时代码。cordis 4.2.1 / schemastery 3.20.1 与 rc.3 相同。
 - 0.3.0-rc.5 为 7 个提交的增量版本；完整 tag 对比共 999 个变更路径，绝大多数是 package.json 版本号，源码变化仅限 pwsh 工具接受省略 `description` 及终端卡片对超时转后台命令的展示，以及测试、README 与快照。插件相关的事件、审批/提问请求、设置与路由契约与 rc.4 一致，无需改运行时代码。cordis 4.2.1 / schemastery 3.20.1 与 rc.4 相同。
 - 0.4.0-alpha.1 为 844 个提交的增量版本；插件相关的事件、审批/提问请求、设置与路由契约与 0.3.0-rc.5 一致，无需改运行时代码。上游移除工作流工具、`ctx.on`/`ctx.once` 仅接受 `EventOptions` 对象并将关联服务键迁移为 `:`；插件已使用选项对象且无带点号的关联服务键。0.4.0-alpha.1 随附 cordis 4.2.2-alpha.3 / schemastery 3.20.2-alpha.3（已由放宽的 peer 范围覆盖），并要求 Node `^24.22.3 || >=26.13.1`，插件现有 Node 范围已覆盖。
+- 0.4.0-rc.1 针对 Windows 端完成审计；与 0.4.0-alpha.1 相比，插件相关的事件、审批/提问请求、设置与路由契约未变，因此无需修改 Windows 运行时代码。上游用 `agent/request-finish` 取代 `agent/request-error`，重构 Agent/SubAgent 生命周期，移除 `AgentLoop.create`（改由 `ctx.agents.create`），迁移仅类型导入，并随附 Cordis 4.3.0 / Schemastery 3.21.0（现有 peer 范围已覆盖）；0.4.0-rc.1 要求 Node `^24.22.3 || >=26.13.1`，插件现有 Node 范围已覆盖。本次预览未重新验证 macOS。
 - 0.2.2-rc.4 为修复版本（模型异常响应、LiveShare 桌面端创建分享），与插件相关的接口文件逐项比对与 rc.3 一致，无需改代码。
 - 0.2.2-rc.5 为体验优化版本（DeepSeek 模型使用服务端搜索、不计次收费），与插件相关的接口文件逐项比对与 rc.4 一致，无需改代码。
 - `displayReason` 在 0.2.x 是 `{ en, zh, ... }` 本地化对象（不是字符串）；插件会按当前界面语言取值。
@@ -121,7 +123,7 @@ dsh plugin --profile web add link:D:\Plugins\dsh-desktop-notify
 dsh plugin --profile web add github:HonestShine/dsh-desktop-notify
 ```
 
-- 想固定某个版本：`dsh plugin --profile web add github:HonestShine/dsh-desktop-notify#v4.1.0`
+- 想固定某个版本：`dsh plugin --profile web add github:HonestShine/dsh-desktop-notify#v4.1.1-rc.1`（稳定版：`#v4.1.0`）
 - pnpm 会把依赖记录成 `github:HonestShine/dsh-desktop-notify#<commit sha>`；`dsh plugin` 会自动把带 `dsh.bundle` 的包加入该 profile 的 `dsh.profile.bundles`，不需要手工改 `cordis.patch.yml`。
 - 本插件没有构建脚本，git 安装时 pnpm 的 `prepare` 只会安装依赖（`node-notifier`），通常不会触发 `allowBuilds` 提示。
 - 需要 Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`（`node-notifier@12` 的引擎要求，已写入 `package.json` 的 `engines`）。
@@ -143,7 +145,7 @@ dsh plugin --profile web add @honorshine/dsh-desktop-notify
 
 ```powershell
 # 在解压后的代码目录运行；安装后也提供 dsh-notify-lifecycle 命令。
-node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.0.tgz
+node bin/dsh-notify-lifecycle.js install --profile web --spec .\honorshine-dsh-desktop-notify-4.1.1-rc.1.tgz
 node bin/dsh-notify-lifecycle.js uninstall --profile web
 node bin/dsh-notify-lifecycle.js status --profile web
 ```

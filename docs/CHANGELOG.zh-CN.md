@@ -7,6 +7,25 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.1-rc.1] - 2026-12-27
+
+预览候选版：在正式版 `4.1.0` 基础上适配 Windows 端的 DeepSeek Harness `0.4.0-rc.1` 兼容。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。
+
+### 兼容性
+
+- 已针对 DeepSeek Harness `0.4.0-rc.1`（2026-12-26）的 Windows 桌面端目标完成审计。与 `0.4.0-alpha.1` 相比，插件相关的 `approval/request` 及其结果词表、`user-questions/request`、`agent/status|error|disposed`、`session/event`、`sessionTitle.get`、`typertGateway.hasLiveClient`、web-server 路由准入、`configForms` 与 `settings.section` 契约均未变化，因此无需修改 Windows 运行时代码。
+- `0.4.0-rc.1` 中不涉及插件集成的上游变化包括：以 `agent/request-finish` 取代 `agent/request-error`、重构 Agent/SubAgent 生命周期、迁移仅类型导入，以及移除 `AgentLoop.create`（改由 `ctx.agents.create`）。插件已使用 `EventOptions` 对象、无冒号服务键，以及 `settings.section.icon` / 可选 `configForms` 契约；其读取的 `agent.session.header.parentSession` 与 `cwd` 字段未变。
+- 宿主要求保持 `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`；peer 范围保持 `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0` 与 `@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`。现有范围已覆盖 `0.4.0-rc.1` 的 Cordis `4.3.0`、Schemastery `3.21.0` 与 Node `^24.22.3 || >=26.13.1`（插件现有 Node 范围为 `^22.22.2 || ^24.15.0 || >=26.0.0`）。
+- 支持平台仍仅为 Windows 与 macOS（不支持 Linux；DSH Web 不是目标）。本次发布仅对 Windows 进行验证，macOS 生命周期路径未作改动，也未在 macOS 硬件上重新验证。
+- 包与生命周期 CLI 版本为 `4.1.1-rc.1`；预发布版仅通过 GitHub Releases 分发，不发布到 npm。正式版 `4.1.0`、既有 `v4.1.0-rc.*` 预览标签与 npm `latest` 均保持不变。
+
+### 验证
+
+- `index.js`、`client.js`、全部 `lib/*.js`、`assets/macos-notification-agent.mjs` 与 `bin/dsh-notify-lifecycle.js` 均通过语法检查。
+- 在本 Windows 宿主机上，适用的自动化测试全部通过：66 项单元测试、12 项 attention 测试、42 项 macOS 契约测试与 26 项原生 Windows 生命周期测试；2 项平台相关测试跳过。原生 Windows 生命周期测试需要非沙箱宿主环境。
+- 本次会话未在真实 DSH `0.4.0-rc.1` 桌面宿主上执行验证；本机安装的 DSH 仍为 `0.3.0-rc.5`。兼容性结论基于上述源码审计与 Windows 测试套件。
+- 生成的 `honorshine-dsh-desktop-notify-4.1.1-rc.1.tgz` 与 `v4.1.1-rc.1` 标签内容一致。仅发布 GitHub 预发布版本，不发布 npm 包。
+
 ## [4.1.0] - 2026-12-25
 
 正式版本：合并 `4.1.0` 预览系列（`4.1.0-rc.1` 至 `4.1.0-rc.7`）的全部变更。已发布到 GitHub Releases 与 npm：`@honorshine/dsh-desktop-notify@4.1.0`。

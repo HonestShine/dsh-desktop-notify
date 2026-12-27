@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.1-rc.1] - 2026-12-27
+
+Preview release candidate: DeepSeek Harness `0.4.0-rc.1` compatibility for the Windows target, on top of the stable `4.1.0` release. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.
+
+### Compatibility
+
+- Audited against DeepSeek Harness `0.4.0-rc.1` (2026-12-26) for the Windows desktop target. The plugin-facing `approval/request` and outcome vocabulary, `user-questions/request`, `agent/status|error|disposed`, `session/event`, `sessionTitle.get`, `typertGateway.hasLiveClient`, web-server route admission, `configForms` and `settings.section` contracts are unchanged versus `0.4.0-alpha.1`, and no Windows runtime code changes were required.
+- Upstream `0.4.0-rc.1` changes that do not alter the plugin integration include replacing `agent/request-error` with `agent/request-finish`, the Agent/SubAgent refactor, type-only import moves, and `AgentLoop.create` removal (replaced by `ctx.agents.create`). The plugin already uses `EventOptions` objects, colon-free service keys and the `settings.section.icon` / optional `configForms` contracts; its `agent.session.header.parentSession` and `cwd` fields are unchanged.
+- Host requirement remains `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`; peer ranges remain `@deepseek-ai/cordis ^4.0.0 || >=4.2.2-alpha.3 <5.0.0-0` and `@deepseek-ai/schemastery ^3.18.0 || >=3.20.2-alpha.3 <4.0.0-0`. These already cover `0.4.0-rc.1`'s Cordis `4.3.0`, Schemastery `3.21.0` and Node `^24.22.3 || >=26.13.1` (the plugin's existing Node range is `^22.22.2 || ^24.15.0 || >=26.0.0`).
+- Supported platforms remain Windows and macOS only (Linux is unsupported; DSH Web is not a target). This release's verification is Windows-only; the macOS lifecycle path was not changed or re-verified on macOS hardware.
+- Package and lifecycle CLI version are `4.1.1-rc.1`; prereleases are distributed through GitHub Releases only and are never published to npm. The stable `4.1.0` release, existing `v4.1.0-rc.*` preview tags and npm `latest` remain unchanged.
+
+### Verification
+
+- Syntax checks pass for `index.js`, `client.js`, all `lib/*.js`, `assets/macos-notification-agent.mjs` and `bin/dsh-notify-lifecycle.js`.
+- On Windows, all applicable automated suites pass: 66 unit tests, 12 attention tests, 42 macOS contract tests and 26 native Windows lifecycle tests; 2 platform-specific tests are skipped. The native Windows lifecycle suite requires an unconfined host.
+- Live validation against a DSH `0.4.0-rc.1` desktop host was not performed in this session; the locally installed DSH remains `0.3.0-rc.5`. The compatibility conclusion is based on the source audit and the Windows test suites above.
+- The generated `honorshine-dsh-desktop-notify-4.1.1-rc.1.tgz` matches the `v4.1.1-rc.1` tag content. GitHub prerelease only; no npm publication.
+
 ## [4.1.0] - 2026-12-25
 
 Stable release: consolidates all changes from the `4.1.0` preview line (`4.1.0-rc.1` through `4.1.0-rc.7`). Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.1.0`.
