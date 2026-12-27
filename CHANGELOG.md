@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.1.1-rc.2] - 2026-12-27
+
+Preview release candidate: macOS compatibility validation and an active-profile repair fix for DeepSeek Harness `0.4.0-rc.1`, on top of `4.1.1-rc.1`. This prerelease is distributed through GitHub Releases only and is not published to npm.
+
+### Fixed
+
+- Send the active DSH profile from `ctx.get('profileContext')?.name` to the managed macOS notifier. The in-app **Repair action protocol** flow previously fell back to `desktop` unless `DSH_PROFILE` was exported. `dsh web` can run the `web` profile without exporting that variable, so the repair route failed with `not-installed` even though the plugin was installed and loaded. `DSH_PROFILE` and then `desktop` remain as fallbacks.
+- Add a regression test that constructs the real service with a `web` profile context and verifies the macOS repair controller receives that profile and `allowWhileRunning: true`.
+
+### Compatibility and verification
+
+- Re-audited the plugin-facing DSH `0.4.0-rc.1` contracts on macOS. The plugin loads in the official npm-distributed `0.4.0-rc.1` host on macOS 26.7.5 (25G450), x64. Its status route reports the healthy managed LaunchAgent, and the installed helper accepts a test notification.
+- Installed the generated `honorshine-dsh-desktop-notify-4.1.1-rc.2.tgz` into the isolated `web` profile of a real DSH `0.4.0-rc.1` host with isolated `HOME` and `DSH_HOME`. After the fix, `POST /desktop-notify/repair-macos` with `confirm: true` returns HTTP 200 without `DSH_PROFILE` being set, reporting a successful no-op repair for the healthy generation.
+- All 123 automated tests applicable on macOS pass: 67 unit tests, 13 attention tests and 43 macOS contract tests. The 26 Windows-native lifecycle tests are skipped on macOS and were not re-run on Windows in this session. Syntax checks and `git diff --check` pass.
+- A packaged macOS x64 DSH `0.4.0-rc.1` desktop app was not available for validation: the upstream GitHub release lists no assets and the public x64 DMG URL still resolves to the previous `0.3.0-rc.5` build. Runtime validation therefore used the official npm-distributed DSH `0.4.0-rc.1` backend on this Mac, not a newly packaged Desktop app. Repeat app-bundle-level validation once that artifact is available.
+- Package and lifecycle CLI version are `4.1.1-rc.2`; GitHub prerelease only, with no npm publication. The stable `4.1.0` release and existing npm `latest` remain unchanged.
+
 ## [4.1.1-rc.1] - 2026-12-27
 
 Preview release candidate: DeepSeek Harness `0.4.0-rc.1` compatibility for the Windows target, on top of the stable `4.1.0` release. This prerelease is distributed through GitHub Releases with preview artifacts and is not published to npm.

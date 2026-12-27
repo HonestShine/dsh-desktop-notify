@@ -7,6 +7,23 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.1-rc.2] - 2026-12-27
+
+预览候选版：在 `4.1.1-rc.1` 基础上补充 macOS 对 DeepSeek Harness `0.4.0-rc.1` 的兼容验证，并修复按当前 profile 执行的设置页修复。此预发布版本仅通过 GitHub Releases 分发，不发布到 npm。
+
+### 修复
+
+- 将 Cordis 当前 profile 名称 `ctx.get('profileContext')?.name` 传给 macOS 托管通知器。此前只有导出 `DSH_PROFILE` 时设置页的 **修复通知按钮协议** 才能找到正确 profile，否则回退到 `desktop`。`dsh web` 可以在未导出该变量的情况下运行 `web` profile，导致插件已安装并加载时修复仍报 `not-installed`。环境变量 `DSH_PROFILE` 与 `desktop` 继续作为回退。
+- 新增回归测试：用 `web` profile 上下文构造真实服务，验证 macOS 修复控制器收到该 profile 以及 `allowWhileRunning: true`。
+
+### 兼容性与验证
+
+- 在 macOS 上重新核对插件面向 DSH `0.4.0-rc.1` 的契约。插件可在官方 npm 分发的 `0.4.0-rc.1` 宿主中加载（macOS 26.7.5 / 25G450 / x64）；状态路由报告托管 LaunchAgent 健康，已安装 helper 可接收测试通知。
+- 将生成的 `honorshine-dsh-desktop-notify-4.1.1-rc.2.tgz` 安装到真实 DSH `0.4.0-rc.1` 宿主的隔离 `web` profile（`HOME` 与 `DSH_HOME` 均隔离）。修复后，不设置 `DSH_PROFILE` 时 `POST /desktop-notify/repair-macos`（`confirm: true`）返回 HTTP 200，并报告对健康 generation 的成功空修复。
+- macOS 上适用的 123 项自动化测试全部通过：67 项单元测试、13 项 attention 测试、43 项 macOS 契约测试。26 项 Windows 原生生命周期测试在 macOS 上跳过，本次会话未在 Windows 重新运行。语法检查与 `git diff --check` 通过。
+- 当前无法取得可验证的 macOS x64 DSH `0.4.0-rc.1` 桌面应用：上游 GitHub Release 未列出资产，公开的 x64 DMG 地址仍返回先前的 `0.3.0-rc.5` 构建。因此本次运行时验证使用官方 npm 分发的 DSH `0.4.0-rc.1` 后端，而非新打包的桌面应用；上游提供该构建后仍需补做应用包级验证。
+- 包与生命周期 CLI 版本为 `4.1.1-rc.2`；仅发布 GitHub 预发布版本，不发布 npm 包。正式版 `4.1.0` 与 npm `latest` 保持不变。
+
 ## [4.1.1-rc.1] - 2026-12-27
 
 预览候选版：在正式版 `4.1.0` 基础上适配 Windows 端的 DeepSeek Harness `0.4.0-rc.1` 兼容。此预发布版本仅通过 GitHub Releases 分发预览产物，不发布到 npm。
