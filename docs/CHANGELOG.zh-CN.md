@@ -7,6 +7,22 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.2.0-rc.1] - 2027-01-02
+
+预览候选版：在 `4.1.1` 基础上仅整理文档。此预发布版本仅通过 GitHub Releases 分发，不发布到 npm。
+
+### 变更
+
+- 将 `README.md` 与 `docs/README.zh-CN.md` 的兼容性章节简化为一行支持版本说明，移除面向用户的逐版本兼容表和适配说明。支持范围保持 `>=0.2.0-rc.2 <0.5.0-0`，与 `engines.dsh` 及插件市场版本标签一致。
+- 简化或移除中英文 README 中零散的按版本说明，保留原有行为文档。
+- 包与生命周期 CLI 版本为 `4.2.0-rc.1`。
+
+### 验证
+
+- 重新核对支持下限：DSH `0.1.7-rc.1`/`0.1.7-rc.2` 已有 `approval/request`、`user-questions/request`、`configForms` 与 `settings.section`，但网关没有 `hasLiveClient`；本插件的审批委托依赖该接口，而它最早出现在 DSH `0.2.0-rc.2`。因此更早版本不能算完整支持，声明范围与市场标签保持不变。
+- 使用 DSH `0.1.7-rc.1` 做隔离运行验证：插件 Host 服务成功加载，`/desktop-notify/status` 与 `/desktop-notify/health` 返回 HTTP 200（Windows 协议注册仅因 DSH 沙箱限制失败）。`0.2.0-rc.2` 及之后版本提供 `hasLiveClient`。
+- 语法检查通过；在 Windows 上，既有单元测试（67 项，1 项跳过）、attention 测试（13 项，1 项跳过）与 macOS 契约测试（43 项，1 项跳过）也全部通过。本次未改动运行时代码，完整测试记录见 `4.1.1`。
+
 ## [4.1.1] - 2026-12-27
 
 正式版本：合并 `4.1.1` 预览系列（`4.1.1-rc.1` 与 `4.1.1-rc.2`）的全部变更。已发布到 GitHub Releases 与 npm：`@honorshine/dsh-desktop-notify@4.1.1`。

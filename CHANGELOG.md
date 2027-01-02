@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Chinese translation: [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md).
 
+## [4.2.0-rc.1] - 2027-01-02
+
+Preview release candidate: documentation-only cleanup on top of `4.1.1`. This prerelease is distributed through GitHub Releases only and is not published to npm.
+
+### Changed
+
+- Simplified the compatibility section of `README.md` and `docs/README.zh-CN.md` to a single supported-DSH range line; removed the per-version compatibility table and adaptation notes from the user-facing docs. The supported range remains `>=0.2.0-rc.2 <0.5.0-0`, matching `engines.dsh` and the plugin market label.
+- Removed or simplified incidental per-version implementation notes in both READMEs while keeping the documented behavior.
+- Package and lifecycle CLI version are `4.2.0-rc.1`.
+
+### Verification
+
+- Re-checked the support floor: DSH `0.1.7-rc.1` and `0.1.7-rc.2` already expose `approval/request`, `user-questions/request`, `configForms` and `settings.section`, but their gateway has no `hasLiveClient`; the plugin's approval delegation needs that API, which first appears in DSH `0.2.0-rc.2`. Earlier versions therefore do not qualify as fully supported, so the declared range and market label are unchanged.
+- Isolated runtime boot check with DSH `0.1.7-rc.1` loaded the plugin host service and returned HTTP 200 on `/desktop-notify/status` and `/desktop-notify/health` (Windows protocol registration was blocked only by the DSH sandbox). `0.2.0-rc.2` and later provide `hasLiveClient`.
+- Syntax checks pass. On Windows, the existing unit (67 tests, 1 skipped), attention (13 tests, 1 skipped) and macOS contract (43 tests, 1 skipped) suites also pass. No runtime code changed; see `4.1.1` for the full test record.
+
 ## [4.1.1] - 2026-12-27
 
 Stable release: consolidates the `4.1.1` preview line (`4.1.1-rc.1` and `4.1.1-rc.2`). Published to GitHub Releases and npm as `@honorshine/dsh-desktop-notify@4.1.1`.
